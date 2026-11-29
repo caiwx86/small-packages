@@ -181,6 +181,113 @@ update_conf() {
 	return 0
 }
 
+conf_hash() {
+	md5sum "$CONF" 2>/dev/null | awk '{print $1}'
+}
+
+# Set one option inside a section of netdata.conf, creating the section when
+# needed. Only the settings exposed on the LuCI config page are managed here;
+# everything else still belongs to the Advanced (raw file) editor.
+conf_set() {
+	local section="$1" key="$2" val="$3" tmp
+	[ -n "$section" ] && [ -n "$key" ] || return 1
+	[ -f "$CONF" ] || return 1
+	tmp="$CONF.luci.$$"
+	awk -v section="$section" -v key="$key" -v val="$val" '
+		function trim(s) {
+			sub(/^[[:space:]]+/, "", s)
+			sub(/[[:space:]]+$/, "", s)
+			return s
+		}
+		function flush() {
+			if (in_sec && !done) {
+				print "  " key " = " val
+				done = 1
+			}
+		}
+		BEGIN { in_sec = 0; done = 0; seen = 0 }
+		{
+			line = $0
+			t = trim(line)
+			if (t ~ /^\[.*\]$/) {
+				flush()
+				sec = trim(substr(t, 2, length(t) - 2))
+				if (tolower(sec) == tolower(section)) {
+					print
+					in_sec = 1
+					seen = 1
+					next
+				}
+				in_sec = 0
+				print
+				next
+			}
+			if (in_sec) {
+				eq = index(line, "=")
+				if (eq > 0 && trim(substr(line, 1, eq - 1)) == key) {
+					if (!done) {
+						print "  " key " = " val
+						done = 1
+					}
+					next
+				}
+				print
+				next
+			}
+			print
+		}
+		END {
+			flush()
+			if (!seen) {
+				print ""
+				print "[" section "]"
+				print "  " key " = " val
+			}
+		}
+	' "$CONF" > "$tmp" || { rm -f "$tmp"; return 1; }
+	mv -f "$tmp" "$CONF" || { rm -f "$tmp"; return 1; }
+	chmod 0644 "$CONF"
+	return 0
+}
+
+opt_or() {
+	local v
+	v=$(uci_get "$1")
+	[ -n "$v" ] || v="$2"
+	printf '%s' "$v"
+}
+
+flag_yesno() {
+	case "$1" in
+		1|on|true|yes|enabled) printf 'yes' ;;
+		*) printf 'no' ;;
+	esac
+}
+
+# Write the settings managed by the LuCI form into netdata.conf. Restart
+# handling lives in apply_all(), which compares the file before and after.
+apply_options() {
+	local mm
+	[ -f "$CONF" ] || return 0
+
+	conf_set global 'update every' "$(opt_or update_every 2)"
+	mm=$(uci_get memory_mode)
+	case "$mm" in
+		ram|save|map) ;;
+		*) mm=ram ;;
+	esac
+	conf_set global 'memory mode' "$mm"
+	conf_set global 'history' "$(opt_or history 3600)"
+
+	conf_set plugins 'cgroups' "$(flag_yesno "$(opt_or plugin_cgroups 0)")"
+	conf_set plugins 'apps' "$(flag_yesno "$(opt_or plugin_apps 0)")"
+	conf_set plugins 'charts.d' "$(flag_yesno "$(opt_or plugin_chartsd 1)")"
+	conf_set plugins 'python.d' "$(flag_yesno "$(opt_or plugin_pythond 0)")"
+	conf_set plugins 'node.d' "$(flag_yesno "$(opt_or plugin_noded 0)")"
+	conf_set plugins 'fping' "$(flag_yesno "$(opt_or plugin_fping 0)")"
+	return 0
+}
+
 read_uci_config() {
 	PORT=$(uci_get port)
 	[ -n "$PORT" ] || PORT=19999
@@ -494,7 +601,7 @@ stop_service() {
 }
 
 apply_all() {
-	local scheme="$1" rc=0 oldport oldbind oldcert oldkey oldssl=0 was_running ssl_changed=0
+	local scheme="$1" rc=0 oldport oldbind oldcert oldkey oldssl=0 was_running ssl_changed=0 conf_changed=0 oldhash newhash
 
 	read_uci_config
 	valid_port "$PORT" || { echo "ERROR invalid port: $PORT"; exit 1; }
@@ -526,7 +633,11 @@ apply_all() {
 		ssl_changed=1
 	fi
 
+	oldhash=$(conf_hash)
 	update_conf "$PORT" "$BIND" || { echo "ERROR cannot write $CONF"; exit 1; }
+	apply_options
+	newhash=$(conf_hash)
+	[ "$oldhash" != "$newhash" ] && conf_changed=1
 
 	[ -x "$INIT" ] || { echo "ERROR $INIT not found"; exit 1; }
 	if [ "$ENABLED" = "1" ]; then
@@ -537,7 +648,7 @@ apply_all() {
 
 	if [ "$ENABLED" = "1" ]; then
 		if [ "$was_running" = "1" ]; then
-			if [ "$PORT" != "$oldport" ] || [ "$BIND" != "$oldbind" ] || [ "$ssl_changed" = "1" ]; then
+			if [ "$PORT" != "$oldport" ] || [ "$BIND" != "$oldbind" ] || [ "$ssl_changed" = "1" ] || [ "$conf_changed" = "1" ]; then
 				restart_service quiet || rc=1
 			fi
 		else
@@ -603,6 +714,7 @@ sync_conf() {
 	valid_port "$PORT" || { echo "ERROR invalid port: $PORT"; return 1; }
 	valid_bind "$BIND" || { echo "ERROR invalid listen address: $BIND"; return 1; }
 	update_conf "$PORT" "$BIND" || { echo "ERROR cannot write $CONF"; return 1; }
+	apply_options
 
 	if [ "$(uci_get enable_ssl)" = "1" ]; then
 		setup_tls >/dev/null 2>&1 || { uci_set enable_ssl 0; uci_commit; }

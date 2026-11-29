@@ -161,7 +161,7 @@ return view.extend({
 		]);
 
 		var m = new form.Map('netdata', _('Netdata 设置'),
-			_('只保留最常用的选项。保存并应用后，端口、监听地址和 HTTPS 策略会立即生效。'));
+			_('基础连接与常用采集参数都在这里配置；保存并应用后端口、监听地址、HTTPS 策略和功能设置会立即生效。'));
 
 		var s = m.section(form.TypedSection, 'netdata', _('基础设置'));
 		s.anonymous = true;
@@ -191,13 +191,67 @@ return view.extend({
 
 		o.description = _('Netdata 本身的访问控制仍然生效；如需从外网访问，请另行配置防火墙。');
 
+		var feat = m.section(form.TypedSection, 'netdata', _('功能设置'));
+		feat.anonymous = true;
+		feat.addremove = false;
+		feat.description = _('这些选项写入 /etc/netdata/netdata.conf，保存并应用后自动重启 Netdata；其余参数仍可在“高级”页直接编辑。');
+
+		o = feat.option(form.Value, 'update_every', _('数据采集间隔（秒）'));
+		o.datatype = 'range(1,60)';
+		o.default = '2';
+		o.rmempty = false;
+		o.description = _('越小越实时，CPU 占用也越高。');
+
+		o = feat.option(form.ListValue, 'memory_mode', _('历史数据存储方式'));
+		o.value('ram', _('ram（仅内存，重启后清空）'));
+		o.value('save', _('save（内存 + 定期写入磁盘）'));
+		o.value('map', _('map（内存映射文件）'));
+		o.default = 'ram';
+		o.rmempty = false;
+		o.description = _('本版 Netdata 编译时未启用 dbengine，因此没有 dbengine 选项。');
+
+		o = feat.option(form.Value, 'history', _('历史数据保留时长（秒）'));
+		o.datatype = 'uinteger';
+		o.placeholder = '3600';
+		o.default = '3600';
+		o.rmempty = false;
+		o.description = _('ram 模式下设置过大会占用较多内存。');
+
+		o = feat.option(form.Flag, 'plugin_cgroups', _('cgroups 采集'));
+		o.default = '0';
+		o.rmempty = false;
+		o.description = _('容器/服务级资源统计，路由器上通常关闭。');
+
+		o = feat.option(form.Flag, 'plugin_apps', _('进程采集（apps.plugin）'));
+		o.default = '0';
+		o.rmempty = false;
+		o.description = _('按进程统计 CPU/内存，开销略高。');
+
+		o = feat.option(form.Flag, 'plugin_chartsd', _('charts.d 采集'));
+		o.default = '1';
+		o.rmempty = false;
+
+		o = feat.option(form.Flag, 'plugin_pythond', _('python.d 采集'));
+		o.default = '0';
+		o.rmempty = false;
+		o.description = _('需要另外安装 python3 及对应模块。');
+
+		o = feat.option(form.Flag, 'plugin_noded', _('node.d 采集'));
+		o.default = '0';
+		o.rmempty = false;
+
+		o = feat.option(form.Flag, 'plugin_fping', _('fping 采集'));
+		o.default = '0';
+		o.rmempty = false;
+		o.description = _('需要另外安装 fping。');
+
 		var formEl = m.render();
 
 		var tlsNote = E('div', { 'id': 'nd-tls-note' });
 		updateTlsNote(tlsNote, st, this);
 
 		var advanced = E('div', { 'class': 'nd-advanced' }, [
-			E('span', {}, _('需要调整采集器、更新频率等参数？')),
+			E('span', {}, _('需要直接编辑完整 netdata.conf？')),
 			E('a', {
 				'class': 'nd-btn',
 				'href': L.url('admin/status/netdata/advanced')

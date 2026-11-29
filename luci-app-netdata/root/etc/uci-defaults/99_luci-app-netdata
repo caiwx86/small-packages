@@ -350,6 +350,15 @@ fi
 [ -n "$(get_opt enable_ssl)" ] || set_opt enable_ssl 0
 [ -n "$(get_opt cert_file)" ] || set_opt cert_file /etc/netdata/cert.crt
 [ -n "$(get_opt key_file)" ] || set_opt key_file /etc/netdata/cert.key
+[ -n "$(get_opt update_every)" ] || set_opt update_every 2
+[ -n "$(get_opt memory_mode)" ] || set_opt memory_mode ram
+[ -n "$(get_opt history)" ] || set_opt history 3600
+[ -n "$(get_opt plugin_cgroups)" ] || set_opt plugin_cgroups 0
+[ -n "$(get_opt plugin_apps)" ] || set_opt plugin_apps 0
+[ -n "$(get_opt plugin_chartsd)" ] || set_opt plugin_chartsd 1
+[ -n "$(get_opt plugin_pythond)" ] || set_opt plugin_pythond 0
+[ -n "$(get_opt plugin_noded)" ] || set_opt plugin_noded 0
+[ -n "$(get_opt plugin_fping)" ] || set_opt plugin_fping 0
 
 port=$(get_opt port)
 case "$port" in
