@@ -240,6 +240,13 @@ start_service() {
 
 	white_conf
 	[ "$ennginx" == "1" ] && write_nginx
+
+	# netdata's diskstats collector resolves device-mapper/LVM names by scanning
+	# /dev/mapper, /dev/disk/by-label and /dev/vx/dsk and logs one error per
+	# disk when they are missing. /dev is a tmpfs without them on OpenWrt, and
+	# empty directories are enough to keep the log clean.
+	mkdir -p /dev/mapper /dev/disk/by-label /dev/vx/dsk
+
 	netdata_instance
 }
 
