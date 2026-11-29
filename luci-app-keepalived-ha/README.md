@@ -109,7 +109,7 @@ VIP 必须是 **第三个地址**，不能等于任何一台设备的真实 IP�
 | `interface` | br-lan | 承载 VIP 的接口（界面为下拉框，列出本机网口） |
 | `vip` / `vip_prefix` | 192.168.1.5 / 24 | 虚拟 IPv4 与掩码长度 |
 | `vip6` | - | 虚拟 IPv6，会额外生成 `native_ipv6` 实例 |
-| ~B~ipv6~B~ | 0 | IPv6 VIP 总开关；关闭时忽略 ~B~vip6~B~（界面中也会隐藏 IPv6 字段） |
+| `ipv6` | 0 | IPv6 VIP 总开关；关闭时忽略 `vip6`（界面中也会隐藏 IPv6 字段） |
 | `vrid` | 51 | 1-255，两端必须一致 |
 | `priority` | 50 / 150 | 数值大的一方持有 VIP；界面按角色自动填默认值 |
 | `advert_int` | 1 | 通告间隔（秒），两端一致 |
@@ -118,8 +118,8 @@ VIP 必须是 **第三个地址**，不能等于任何一台设备的真实 IP�
 | `preempt` / `preempt_delay` | 1 / 30 | 抢占及抢占延迟（默认 30 秒，吸收重启抖动） |
 | `unicast` / `peer_ip` / `peer_ip6` | 0 / - / - | 单播模式，解决 IGMP snooping、AP 隔离导致组播不通 |
 | `instance_name` | VI_LAN | 实例名，出现在状态文件和日志里 |
-| `check_targets` | - | 健康检查目标，逗号分隔，见 §6 |
-| `check_mode` | all | `all` 全部通过才健康 / `any` 任一通过 |
+| `check_targets` | `ping:223.5.5.5,ping:119.29.29.29` | 健康检查目标，逗号分隔，见 §6 |
+| `check_mode` | any | `all` 全部通过才健康 / `any` 任一通过（默认，配合两个目标更稳） |
 | `check_interval` | 3 | 检查间隔，同时是 keepalived `interval` |
 | `check_timeout` | 2 | 单个目标超时 |
 | `fail_threshold` / `recover_threshold` | 3 / 2 | keepalived `fall` / `rise` |
@@ -212,7 +212,8 @@ Webhook 在后台执行，超时默认 5 秒，**不会阻塞 keepalived**。
 | 组播不通 | `nft list table inet keepalived_ha`；交换机 IGMP snooping | 开 `unicast=1` 并填 `peer_ip` |
 | 改了配置不生效 | `genconf.sh --check`；`diagnose.sh` | 配置非法时服务**不会**重启，日志里有原因 |
 | 健康检查永远不触发切换 | 算 `priority + weight` 是否低于对端 | 调大 `health_weight` 的绝对值 |
-| 日志出现 ~B~Disabling track script ... due to insecure~B~ | ~B~/~B~ 或 ~B~/usr~B~ 的属主不是 root（个别厂商镜像） | ~B~setup.sh~B~ 会自动修正；也可手动 ~B~chown root:root / /usr~B~ |
+| 日志反复出现 `VRRP_Script(chk_ha) timed_out`，VIP 来回切换 | 检查脚本耗时超过 keepalived 的脚本超时（旧版顺序 ping 两个目标，最坏 4 秒 > 2 秒） | 升级到 r12+：探测已并行化，keepalived 超时改为 check_timeout+1 |
+| 日志出现 `Disabling track script ... due to insecure` | `/` 或 `/usr` 的属主不是 root（个别厂商镜像） | `setup.sh` 会自动修正；也可手动 `chown root:root / /usr` |
 | 升级后立刻双主 | 两端 `vrrp_version` 是否一致 | 先两端都升到 v2.0，再统一改 v3 |
 
 ---
@@ -334,8 +335,35 @@ git checkout v2.0.0-tests -- tests                   # 需要时恢复
 - 判定方式：all 全部通过才健康；any 任一通过即健康
 - 失败/恢复次数：连续失败 fail_threshold 次后降权；连续成功 recover_threshold 次后恢复
 - 降权值：检查失败时 priority + health_weight 必须低于对端优先级，否则不会切换。默认 -110 可让 150 的从路由降到 40，低于主路由 50
-- 超时预算：脚本总耗时被限制在“检查间隔 - 1”秒内，超出直接判失败，避免 keepalived 超时
+- 超时预算：所有目标**并行**探测，单个探测受 check_timeout 限制，实际被限制在“检查间隔 - 1”秒内；keepalived 的脚本超时由 genconf 设为 check_timeout + 1，避免丢一个包就被判脚本超时
 - 检查结果写入 /var/run/keepalived-ha/checks，概览页展示
+- 保存并应用时，LuCI 会先用当前填写的目标做一次探测；不可达会拒绝保存并提示更换目标（不写入 UCI）
+
+### 14.2.1 时间参数默认值与建议
+
+| 参数 | 默认 | 建议范围 | 说明 |
+|---|---|---|---|
+| `advert_int` | 1 | 1-2 | VRRP 通告间隔，两端一致 |
+| `check_interval` | 3 | 2-5 | 探测周期；越小切换越快，也越容易误判 |
+| `check_timeout` | 2 | 1-3，且不超过间隔-1 | 单目标探测超时；代码会强制压到 interval-1 |
+| keepalived 脚本 timeout | 3 | 自动 | 由 genconf 生成为 check_timeout+1，封顶 interval |
+| `fail_threshold` | 3 | 2-5 | 连续失败次数，达到后降权 |
+| `recover_threshold` | 2 | 1-3 | 连续成功次数，达到后恢复 |
+| `preempt_delay` | 30 | 15-60 | 抢回 VIP 前的等待，吸收重启抖动 |
+| `watchdog_interval` | 10 | 5-30 | 对端可达性探测周期 |
+| `notify_webhook_timeout` | 5 | 3-10 | Webhook 发送超时 |
+
+检测时间估算：(fail_threshold - 1) × check_interval + check_timeout，默认约 **8 秒**（再加 VRRP 切换约 3 秒）。
+恢复时间估算：(recover_threshold - 1) × check_interval，默认约 **3 秒**。
+
+不同场景的建议：
+
+| 场景 | interval | timeout | fall | 检测时间 |
+|---|---|---|---|---|
+| 默认（LAN/WAN 双机主备） | 3 | 2 | 3 | 约 8 秒 |
+| 追求快速切换 | 2 | 1 | 2 | 约 3-4 秒（更易误判） |
+| 探测 HTTP / 慢目标 | 5 | 3 | 3 | 约 13 秒 |
+| 稳定性优先 | 5 | 3 | 4 | 约 18 秒 |
 
 ### 14.3 服务联动
 

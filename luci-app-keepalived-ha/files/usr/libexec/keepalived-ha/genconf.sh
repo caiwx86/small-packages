@@ -88,13 +88,13 @@ WEIGHT=$(ka_cfg general health_weight "-110")
 CHECK_INTERVAL=$(ka_cfg general check_interval "$(ka_cfg main check_interval 3)")
 FALL=$(ka_cfg general fail_threshold "$(ka_cfg main fail_threshold 3)")
 RISE=$(ka_cfg general recover_threshold "$(ka_cfg main recover_threshold 2)")
-CHECK_TARGETS=$(ka_cfg general check_targets "")
+CHECK_TARGETS=$(ka_cfg general check_targets "ping:223.5.5.5,ping:119.29.29.29")
 # Internal escape hatch: the init script retries without health tracking when
 # keepalived rejects the script (e.g. a firmware whose / is not root-owned).
 if ka_bool "${KA_NO_HEALTH:-0}"; then
 	CHECK_TARGETS=""
 fi
-CHECK_MODE=$(ka_cfg general check_mode all)
+CHECK_MODE=$(ka_cfg general check_mode any)
 
 # ------------------------------------------------------------- validation ---
 if [ -z "$VIP" ] && [ -z "$VIP6" ]; then
@@ -108,7 +108,7 @@ need_int "advert_int" "$ADVERT" 1 10
 need_int "vrrp_version" "$VERSION" 2 3
 need_int "priority" "$PRIO" 1 254
 need_int "preempt_delay" "$PREEMPT_DELAY" 0 3600
-need_int "check_interval" "$CHECK_INTERVAL" 1 60
+need_int "check_interval" "$CHECK_INTERVAL" 2 60
 need_int "fail_threshold" "$FALL" 1 20
 need_int "recover_threshold" "$RISE" 1 20
 
@@ -270,7 +270,14 @@ emit_instance() {
 	printf '\nglobal_defs {\n\tenable_script_security\n\tscript_user root\n}\n'
 
 	if [ -n "$CHECK_TARGETS" ]; then
-		_TIMEOUT=$((CHECK_INTERVAL > 1 ? CHECK_INTERVAL - 1 : 1))
+		CHECK_TIMEOUT=$(ka_cfg general check_timeout 2)
+		case "$CHECK_TIMEOUT" in ''|*[!0-9]*) CHECK_TIMEOUT=2 ;; esac
+		[ "$CHECK_TIMEOUT" -ge 1 ] && [ "$CHECK_TIMEOUT" -le 10 ] || CHECK_TIMEOUT=2
+		# keepalived must wait longer than the script's own per-probe timeout,
+		# otherwise a single lost packet is reported as a script timeout.
+		_TIMEOUT=$((CHECK_TIMEOUT + 1))
+		[ "$_TIMEOUT" -gt "$CHECK_INTERVAL" ] && _TIMEOUT=$CHECK_INTERVAL
+		[ "$_TIMEOUT" -ge 1 ] || _TIMEOUT=1
 		printf '\nvrrp_script chk_ha {\n'
 		printf '\tscript "%s/check.sh"\n' "$KA_SCRIPTS"
 		printf '\tinterval %s\n' "$CHECK_INTERVAL"

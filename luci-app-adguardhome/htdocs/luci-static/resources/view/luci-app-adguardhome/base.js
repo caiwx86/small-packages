@@ -75,6 +75,69 @@ function enhanceRedirect(root, data) {
 	field.appendChild(list);
 }
 
+function inlineBasicFields(root) {
+	var port = root.querySelector('.cbi-value[data-field="cbid.AdGuardHome.AdGuardHome.httpport"]');
+	var channel = root.querySelector('.cbi-value[data-field="cbid.AdGuardHome.AdGuardHome.release_channel"]');
+	var update = null;
+	var values = root.querySelectorAll('.cbi-value');
+	for (var i = 0; i < values.length; i++) {
+		var title = values[i].querySelector('.cbi-value-title');
+		if (title && title.textContent.trim() === _('更新')) {
+			update = values[i];
+			break;
+		}
+	}
+	if (!port || !channel || !update || !port.parentNode)
+		return;
+
+	var row = E('div', { 'class': 'adg-basic-inline' });
+	var wrap = E('div', { 'class': 'cbi-value adg-basic-inline-wrap' }, [
+		E('div', { 'class': 'cbi-value-title' }),
+		E('div', { 'class': 'cbi-value-field' }, [ row ])
+	]);
+	port.parentNode.insertBefore(wrap, port);
+	row.appendChild(port);
+	row.appendChild(update);
+	row.appendChild(channel);
+}
+
+function collapseSection(root, title) {
+	var sections = root.querySelectorAll('.cbi-section');
+	for (var i = 0; i < sections.length; i++) {
+		var section = sections[i];
+		var heading = section.querySelector('.cbi-section-title') || section.querySelector('h3');
+		if (!heading || heading.textContent.trim() !== title)
+			continue;
+
+		var body = E('div', { 'class': 'adg-collapse-body' });
+		while (section.lastElementChild && section.lastElementChild !== heading)
+			body.insertBefore(section.lastElementChild, body.firstChild);
+		section.appendChild(body);
+		section.classList.add('adg-collapsible', 'is-collapsed');
+		heading.setAttribute('role', 'button');
+		heading.setAttribute('tabindex', '0');
+		heading.setAttribute('aria-expanded', 'false');
+
+		function toggle() {
+			var collapsed = section.classList.toggle('is-collapsed');
+			heading.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+		}
+		heading.addEventListener('click', toggle);
+		heading.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter' || ev.key === ' ') {
+				ev.preventDefault();
+				toggle();
+			}
+		});
+		return;
+	}
+}
+
+function collapseSettings(root) {
+	collapseSection(root, _('路径与日志'));
+	collapseSection(root, _('高级设置'));
+}
+
 return view.extend({
 	load: function() {
 		return uci.load('AdGuardHome').then(function() {
@@ -85,7 +148,7 @@ return view.extend({
 				common.serviceStatus(),
 				common.firewallBackend(),
 				common.readDnsPort(configpath),
-				fs.read('/var/run/AdGredir').catch(function() { return ''; }),
+				common.readRedirectState(),
 				fs.read('/proc/meminfo').catch(function() { return ''; })
 			]).then(function(r) {
 				var total = 0;
@@ -95,7 +158,7 @@ return view.extend({
 					running: r[0],
 					backend: r[1],
 					port: r[2],
-					applied: (r[3] || '').trim() === '1',
+					applied: !!(r[3] && r[3].applied),
 					memSuggest: total || 128,
 					wanDev: common.wanDevice(),
 					configpath: configpath
@@ -225,10 +288,14 @@ return view.extend({
 		if (node && typeof node.then === 'function') {
 			return node.then(function(n) {
 				enhanceRedirect(n, data);
+				inlineBasicFields(n);
+				collapseSettings(n);
 				return E('div', { 'class': 'adg-wrap' }, [ n ]);
 			});
 		}
 		enhanceRedirect(node, data);
+		inlineBasicFields(node);
+		collapseSettings(node);
 		return E('div', { 'class': 'adg-wrap' }, [ node ]);
 	}
 });
