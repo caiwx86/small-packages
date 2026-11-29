@@ -50,6 +50,16 @@ VIP=$(ka_cfg general vip "")
 VIP_PREFIX=$(ka_cfg general vip_prefix 24)
 VIP6=$(ka_cfg general vip6 "")
 VIP6_PREFIX=$(ka_cfg general vip6_prefix 64)
+# The UI hides the IPv6 fields behind a switch; keep accepting old configs
+# that only carry a vip6 value.
+IPV6_ENABLED=$(ka_cfg general ipv6 "")
+if [ -z "$IPV6_ENABLED" ]; then
+	if [ -n "$VIP6" ]; then IPV6_ENABLED=1; else IPV6_ENABLED=0; fi
+fi
+if ! ka_bool "$IPV6_ENABLED"; then
+	[ -n "$VIP6" ] && ka_log warn "ipv6 is disabled, ignoring vip6=$VIP6"
+	VIP6=""
+fi
 VRID=$(ka_cfg general vrid 51)
 ADVERT=$(ka_cfg general advert_int 1)
 VERSION=$(ka_cfg general vrrp_version 3)
@@ -59,7 +69,7 @@ if [ "$ROLE" = "main" ]; then
 	DEF_PEER=$(ka_cfg main peer_ip "")
 	OPP_PRIO=$(ka_cfg peer priority 100)
 else
-	DEF_PRIO=$(ka_cfg peer priority 100)
+	DEF_PRIO=$(ka_cfg peer priority 150)
 	DEF_PEER=$(ka_cfg peer main_ip "")
 	OPP_PRIO=$(ka_cfg main priority 50)
 fi
@@ -68,17 +78,22 @@ PEER_IP6=$(ka_cfg general peer_ip6 "")
 PRIO=$(ka_cfg general priority "$DEF_PRIO")
 
 PREEMPT=$(ka_cfg general preempt 1)
-PREEMPT_DELAY=$(ka_cfg general preempt_delay 0)
+PREEMPT_DELAY=$(ka_cfg general preempt_delay 30)
 UNICAST=$(ka_cfg general unicast 0)
 UNICAST_SRC=$(ka_cfg general unicast_src "")
 
 AUTH_TYPE=$(ka_cfg general auth_type none)
 AUTH_PASS=$(ka_cfg general auth_pass "")
-WEIGHT=$(ka_cfg general health_weight "-60")
+WEIGHT=$(ka_cfg general health_weight "-110")
 CHECK_INTERVAL=$(ka_cfg general check_interval "$(ka_cfg main check_interval 3)")
 FALL=$(ka_cfg general fail_threshold "$(ka_cfg main fail_threshold 3)")
 RISE=$(ka_cfg general recover_threshold "$(ka_cfg main recover_threshold 2)")
 CHECK_TARGETS=$(ka_cfg general check_targets "")
+# Internal escape hatch: the init script retries without health tracking when
+# keepalived rejects the script (e.g. a firmware whose / is not root-owned).
+if ka_bool "${KA_NO_HEALTH:-0}"; then
+	CHECK_TARGETS=""
+fi
 CHECK_MODE=$(ka_cfg general check_mode all)
 
 # ------------------------------------------------------------- validation ---
@@ -146,13 +161,29 @@ if command -v ip >/dev/null 2>&1; then
 	if ! ip link show dev "$IFACE" >/dev/null 2>&1; then
 		iface_err "interface '$IFACE' does not exist"
 	else
-		for a in $(ka_iface_ips "$IFACE" 4); do
-			[ "$a" = "$VIP" ] && err "VIP $VIP is already an address of $IFACE; the VIP must be a third address"
+		for a in $(ka_iface_static_ips "$IFACE" 4); do
+			[ "$a" = "$VIP" ] && err "VIP $VIP is a static address of $IFACE; the VIP must be a third address"
 		done
 		if [ -n "$VIP6" ]; then
-			for a in $(ka_iface_ips "$IFACE" 6); do
-				[ "$a" = "$VIP6" ] && err "IPv6 VIP $VIP6 is already an address of $IFACE"
+			for a in $(ka_iface_static_ips "$IFACE" 6); do
+				[ "$a" = "$VIP6" ] && err "IPv6 VIP $VIP6 is a static address of $IFACE"
 			done
+		fi
+
+		# Catch the most common setup mistake: a VIP that belongs to another
+		# subnet than the interface carrying it (clients could never use it).
+		_static4=$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | grep -v 'proto keepalived' | awk '{print $4}' | head -n 1)
+		if [ -n "$_static4" ] && [ -n "$VIP" ]; then
+			_spfx=$(printf '%s' "$_static4" | cut -d/ -f2)
+			case "$_spfx" in
+				8|16|24)
+					_sip=$(printf '%s' "$_static4" | cut -d/ -f1)
+					_n=$((_spfx / 8))
+					_a=$(printf '%s' "$_sip" | awk -v n="$_n" -F. '{ printf "%s", $1; for (i = 2; i <= n; i++) printf ".%s", $i }')
+					_b=$(printf '%s' "$VIP" | awk -v n="$_n" -F. '{ printf "%s", $1; for (i = 2; i <= n; i++) printf ".%s", $i }')
+					[ "$_a" != "$_b" ] && warn "VIP $VIP is outside the $IFACE subnet ($_static4); LAN clients cannot reach it"
+					;;
+			esac
 		fi
 	fi
 fi
@@ -227,9 +258,9 @@ emit_instance() {
 	[ -n "$_sidecar_vip" ] || _sidecar_vip="$_vip6"
 	printf '%s|%s|%s|%s|%s|%s\n' "$_inst" "$_if" "$_sidecar_vip" "$_vrid" "$_prio" "$_prefix" >> "$TMP_IDX"
 
-	printf '\tnotify_master "%s/notify.sh"\n' "$KA_SCRIPTS"
-	printf '\tnotify_backup "%s/notify.sh"\n' "$KA_SCRIPTS"
-	printf '\tnotify_fault "%s/notify.sh"\n' "$KA_SCRIPTS"
+	printf '\tnotify_master "%s/notify-master.sh"\n' "$KA_SCRIPTS"
+	printf '\tnotify_backup "%s/notify-backup.sh"\n' "$KA_SCRIPTS"
+	printf '\tnotify_fault "%s/notify-fault.sh"\n' "$KA_SCRIPTS"
 	printf '}\n'
 }
 

@@ -8,17 +8,45 @@ STOP=01
 CONFIGURATION=AdGuardHome
 CRON_FILE=/etc/crontabs/root
 
+# Runtime path overrides (production uses the standard paths; the
+# functional tests point them at a temporary directory).
+[ -n "$ADG_RUN_DIR" ] || ADG_RUN_DIR=/var/run
+[ -n "$ADG_LOCK_DIR" ] || ADG_LOCK_DIR=/var/lock
+[ -n "$ADG_KEEP_D" ] || ADG_KEEP_D=/lib/upgrade/keep.d
+[ -n "$ADG_DNSMASQ_STATE" ] || ADG_DNSMASQ_STATE=/etc/AdGuardHome-dnsmasq-upstream
+
+dnsmasq_restart()
+{
+	/etc/init.d/dnsmasq restart 9>&- >/dev/null 2>&1
+}
+
 set_forward_dnsmasq()
 {
 	local PORT="$1"
 	local addr="127.0.0.1#$PORT"
-	local OLD_SERVER server found=0
+	local OLD_SERVER server found=0 option value
 
 	OLD_SERVER="$(uci -q get dhcp.@dnsmasq[0].server)"
 	for server in $OLD_SERVER; do
 		[ "$server" = "$addr" ] && found=1
 	done
 	[ "$found" = "1" ] && return 0
+
+	# Save resolver settings once so leaving dnsmasq-upstream restores the
+	# exact pre-existing state, including custom resolvfile/noresolv values.
+	if [ ! -d "$ADG_DNSMASQ_STATE" ]; then
+		mkdir -p "$ADG_DNSMASQ_STATE" || return 1
+		chmod 700 "$ADG_DNSMASQ_STATE"
+		for option in resolvfile noresolv; do
+			if value="$(uci -q get "dhcp.@dnsmasq[0].$option" 2>/dev/null)"; then
+				printf '%s' "$value" > "$ADG_DNSMASQ_STATE/$option"
+				echo 1 > "$ADG_DNSMASQ_STATE/$option.set"
+			else
+				: > "$ADG_DNSMASQ_STATE/$option"
+				echo 0 > "$ADG_DNSMASQ_STATE/$option.set"
+			fi
+		done
+	fi
 
 	# Rebuild the upstream list, keeping the servers the user configured.
 	uci -q delete dhcp.@dnsmasq[0].server
@@ -30,29 +58,42 @@ set_forward_dnsmasq()
 	uci -q delete dhcp.@dnsmasq[0].resolvfile
 	uci -q set dhcp.@dnsmasq[0].noresolv=1
 	uci -q commit dhcp
-	/etc/init.d/dnsmasq restart 9>&- >/dev/null 2>&1
+	dnsmasq_restart
 }
 
 stop_forward_dnsmasq()
 {
 	local OLD_PORT="$1"
 	local addr="127.0.0.1#$OLD_PORT"
-	local OLD_SERVER server found=0
+	local OLD_SERVER server found=0 option value is_set
 
 	OLD_SERVER="$(uci -q get dhcp.@dnsmasq[0].server)"
 	for server in $OLD_SERVER; do
 		[ "$server" = "$addr" ] && found=1
 	done
-	[ "$found" = "0" ] && return 0
+	if [ "$found" = "1" ]; then
+		uci -q del_list dhcp.@dnsmasq[0].server="$addr"
+	fi
 
-	uci -q del_list dhcp.@dnsmasq[0].server="$addr"
-	local addrlist="$(uci -q get dhcp.@dnsmasq[0].server)"
-	if [ -z "$addrlist" ]; then
+	if [ -d "$ADG_DNSMASQ_STATE" ]; then
+		for option in resolvfile noresolv; do
+			is_set="$(cat "$ADG_DNSMASQ_STATE/$option.set" 2>/dev/null)"
+			if [ "$is_set" = "1" ]; then
+				value="$(cat "$ADG_DNSMASQ_STATE/$option" 2>/dev/null)"
+				uci -q set "dhcp.@dnsmasq[0].$option=$value"
+			else
+				uci -q delete "dhcp.@dnsmasq[0].$option"
+			fi
+		done
+		rm -rf "$ADG_DNSMASQ_STATE"
+	else
+		# Compatibility with systems that entered this mode before the state
+		# snapshot was introduced.
 		uci -q set dhcp.@dnsmasq[0].resolvfile=/tmp/resolv.conf.d/resolv.conf.auto
 		uci -q delete dhcp.@dnsmasq[0].noresolv
 	fi
 	uci -q commit dhcp
-	/etc/init.d/dnsmasq restart 9>&- >/dev/null 2>&1
+	dnsmasq_restart
 }
 
 # Redirect rules are installed either with nftables (fw4, the default on
@@ -87,7 +128,7 @@ set_nft_rules()
 
 	# Optional: do not intercept DNS arriving from the WAN side.
 	local wans wan wan_line="" quoted=""
-	wans="$(uci -q get AdGuardHome.AdGuardHome.wan_ifname 2>/dev/null)"
+	wans="$(wan_exclude_list)"
 	if [ -n "$wans" ]; then
 		for wan in $wans; do
 			quoted="$quoted\"$wan\", "
@@ -169,7 +210,7 @@ set_legacy_rules()
 
 	# Exclude DNS arriving from the WAN side (return before the redirect).
 	local wans wan proto
-	wans="$(uci -q get AdGuardHome.AdGuardHome.wan_ifname 2>/dev/null)"
+	wans="$(wan_exclude_list)"
 	for wan in $wans; do
 		for proto in udp tcp; do
 			iptables -t nat -C PREROUTING -i "$wan" -p "$proto" --dport 53 -j RETURN >/dev/null 2>&1 ||
@@ -194,7 +235,7 @@ clear_legacy_rules()
 
 	# Remove the WAN return rules first (independent of the DNS port).
 	if command -v iptables >/dev/null 2>&1; then
-		wans="$(uci -q get AdGuardHome.AdGuardHome.wan_ifname 2>/dev/null)"
+		wans="$(wan_exclude_list)"
 		for wan in $wans; do
 			for proto in udp tcp; do
 				while iptables -t nat -C PREROUTING -i "$wan" -p "$proto" --dport 53 -j RETURN >/dev/null 2>&1; do
@@ -234,6 +275,16 @@ clear_legacy_rules()
 	fi
 }
 
+wan_exclude_list()
+{
+	[ "$(uci -q get AdGuardHome.AdGuardHome.wan_exclude 2>/dev/null)" = "1" ] || return 0
+	local dev
+	dev="$(uci -q get network.wan.device 2>/dev/null)"
+	[ -n "$dev" ] || dev="$(uci -q get network.wan.ifname 2>/dev/null)"
+	[ -n "$dev" ] || dev="wan"
+	echo "$dev"
+}
+
 set_redirect_rules()
 {
 	local port="$1" ipv6_server="$2"
@@ -267,6 +318,20 @@ service_triggers() {
 	procd_add_reload_trigger "$CONFIGURATION"
 }
 
+agh_pids()
+{
+	local pid exe
+	[ -n "$binpath" ] || return 0
+	# rc.common may run with the same process name as this service script.
+	# Filter pgrep results by the executable so the init shell is never signaled.
+	for pid in $(pgrep "${binpath##*/}" 2>/dev/null); do
+		exe="$(readlink "/proc/$pid/exe" 2>/dev/null)"
+		case "$exe" in
+		"$binpath"|"$binpath (deleted)") echo "$pid" ;;
+		esac
+	done
+}
+
 isrunning(){
 	config_load "${CONFIGURATION}"
 	_isrunning
@@ -285,7 +350,7 @@ _isrunning(){
 	config_get binpath $CONFIGURATION binpath "/usr/bin/AdGuardHome"
 	[ ! -f "$binpath" ] && return 2
 	# 用进程名匹配，避免 pgrep -f 自匹配
-	pgrep "${binpath##*/}" >/dev/null 2>&1 && return 0
+	[ -n "$(agh_pids)" ] && return 0
 	return 1
 }
 
@@ -315,23 +380,23 @@ repair_service()
 	if [ "$1" = "auto" ]; then
 		local now last
 		now="$(date +%s 2>/dev/null)"
-		last="$(cat /var/run/AdGlastrepair 2>/dev/null)"
+		last="$(cat "$ADG_RUN_DIR/AdGlastrepair" 2>/dev/null)"
 		case "$now" in ''|*[!0-9]*) now=0 ;; esac
 		case "$last" in ''|*[!0-9]*) last=0 ;; esac
 		if [ "$now" -gt 0 ] && [ "$last" -gt 0 ] && [ $((now - last)) -lt 30 ]; then
 			echo "repair skipped (cooldown)"
 			return 0
 		fi
-		[ "$now" -gt 0 ] && echo "$now" > /var/run/AdGlastrepair
+		[ "$now" -gt 0 ] && echo "$now" > "$ADG_RUN_DIR/AdGlastrepair"
 	fi
 
 	# A stale stop flag prevents start_service from working.
-	if [ "$enabled" = "1" ] && [ -f /var/run/AdGserverdis ]; then
-		rm -f /var/run/AdGserverdis
+	if [ "$enabled" = "1" ] && [ -f "$ADG_RUN_DIR/AdGserverdis" ]; then
+		rm -f "$ADG_RUN_DIR/AdGserverdis"
 		echo "cleared stale stop flag"
 		changed=1
 	fi
-	rm -f /var/run/AdGlucitest 2>/dev/null
+	rm -f "$ADG_RUN_DIR/AdGlucitest" 2>/dev/null
 
 	# AdGuard Home refuses to start without a usable configuration.
 	if [ ! -s "$configpath" ] && [ -s /usr/share/AdGuardHome/AdGuardHome_template.yaml ]; then
@@ -347,7 +412,7 @@ repair_service()
 	local unmanaged=""
 	if managed="$(managed_pids)"; then
 		managed=" $managed "
-		for pid in $(pgrep "$binname" 2>/dev/null); do
+		for pid in $(agh_pids 2>/dev/null); do
 			case "$managed" in
 			*" $pid "*) ;;
 			*) unmanaged="$unmanaged $pid" ;;
@@ -623,7 +688,7 @@ stop_agh_processes()
 	[ -n "$binpath" ] || return 1
 	binname="$(basename "$binpath")"
 	[ -n "$binname" ] || return 1
-	pids="$(pgrep "$binname" 2>/dev/null)"
+	pids="$(agh_pids 2>/dev/null)"
 	[ -z "$pids" ] && return 0
 
 	for pid in $pids; do
@@ -631,16 +696,16 @@ stop_agh_processes()
 		kill -TERM "$pid" 2>/dev/null
 	done
 	while [ "$i" -lt 10 ]; do
-		[ -n "$(pgrep "$binname" 2>/dev/null)" ] || return 0
+		[ -n "$(agh_pids 2>/dev/null)" ] || return 0
 		sleep 1
 		i=$((i + 1))
 	done
-	for pid in $(pgrep "$binname" 2>/dev/null); do
+	for pid in $(agh_pids 2>/dev/null); do
 		logger -t AdGuardHome "force-killing stuck AdGuardHome process $pid"
 		kill -KILL "$pid" 2>/dev/null
 	done
 	sleep 1
-	[ -z "$(pgrep "$binname" 2>/dev/null)" ]
+	[ -z "$(agh_pids 2>/dev/null)" ]
 }
 
 ensure_dnsmasq_port()
@@ -748,18 +813,18 @@ _do_redirect()
 	config_load "$CONFIGURATION"
 
 	if command -v flock >/dev/null 2>&1; then
-		mkdir -p /var/lock
-		if exec 9>/var/lock/AdGuardHome-redirect.lock; then
+		mkdir -p "$ADG_LOCK_DIR"
+		if exec 9>"$ADG_LOCK_DIR/AdGuardHome-redirect.lock"; then
 			flock -w 60 9 || {
 				logger -t AdGuardHome "redirect lock timeout"
-				echo -n "0" > /var/run/AdGredir
+				echo -n "0" > "$ADG_RUN_DIR/AdGredir"
 				return 1
 			}
 		fi
 	fi
 
 	# Only report a working redirect after the rules were installed.
-	echo -n "0" > /var/run/AdGredir
+	echo -n "0" > "$ADG_RUN_DIR/AdGredir"
 
 	config_get configpath $CONFIGURATION configpath "/etc/AdGuardHome.yaml"
 	if [ ! -s "$configpath" ]; then
@@ -770,9 +835,11 @@ _do_redirect()
 	[ -z "$AdGuardHome_PORT" ] && AdGuardHome_PORT="0"
 
 	config_get redirect "$section" redirect "none"
-	config_get old_redirect "$section" old_redirect "none"
-	config_get old_port "$section" old_port "0"
-	config_get old_enabled "$section" old_enabled "0"
+	local state_file="$ADG_RUN_DIR/AdGuardHome-redirect.state"
+	old_redirect="none"
+	old_port="0"
+	old_enabled="0"
+	[ -s "$state_file" ] && IFS='|' read -r old_redirect old_port old_enabled < "$state_file"
 
 	uci -q get dhcp.@dnsmasq[0].port >/dev/null 2>&1 || uci -q set dhcp.@dnsmasq[0].port="53"
 
@@ -790,16 +857,11 @@ _do_redirect()
 		fi
 	fi
 
-	# Only touch the UCI state when it really changes; otherwise every firewall
-	# reload rewrites the configuration and restarts the service.
+	# Keep the transition state in /run, never in UCI.  A UCI commit here
+	# would fire procd_add_reload_trigger from inside start_service/
+	# stop_service and reload the service in an endless loop.
 	if [ "$old_redirect" != "$redirect" ] || [ "$old_port" != "$AdGuardHome_PORT" ] || [ "$old_enabled" != "$enabled" ]; then
-		uci -q delete AdGuardHome.@AdGuardHome[0].old_redirect
-		uci -q delete AdGuardHome.@AdGuardHome[0].old_port
-		uci -q delete AdGuardHome.@AdGuardHome[0].old_enabled
-		uci -q add_list AdGuardHome.@AdGuardHome[0].old_redirect="$redirect"
-		uci -q add_list AdGuardHome.@AdGuardHome[0].old_port="$AdGuardHome_PORT"
-		uci -q add_list AdGuardHome.@AdGuardHome[0].old_enabled="$enabled"
-		uci -q commit AdGuardHome
+		printf '%s|%s|%s\n' "$redirect" "$AdGuardHome_PORT" "$enabled" > "$state_file"
 	fi
 
 	[ "$enabled" = "0" ] && return 1
@@ -819,18 +881,12 @@ _do_redirect()
 
 	if [ "$rc" != "0" ]; then
 		# Keep the previous state so a failed transition is retried.
-		uci -q delete AdGuardHome.@AdGuardHome[0].old_redirect
-		uci -q delete AdGuardHome.@AdGuardHome[0].old_port
-		uci -q delete AdGuardHome.@AdGuardHome[0].old_enabled
-		uci -q add_list AdGuardHome.@AdGuardHome[0].old_redirect="$old_redirect"
-		uci -q add_list AdGuardHome.@AdGuardHome[0].old_port="$old_port"
-		uci -q add_list AdGuardHome.@AdGuardHome[0].old_enabled="$old_enabled"
-		uci -q commit AdGuardHome
-		echo -n "0" > /var/run/AdGredir
+		printf '%s|%s|%s\n' "$old_redirect" "$old_port" "$old_enabled" > "$state_file"
+		echo -n "0" > "$ADG_RUN_DIR/AdGredir"
 		return 1
 	fi
 	if [ "$rc" = "0" ] && [ "$redirect" != "none" ]; then
-		echo -n "1" > /var/run/AdGredir
+		echo -n "1" > "$ADG_RUN_DIR/AdGredir"
 	fi
 	return $rc
 )
@@ -876,9 +932,9 @@ config_editor()
 	if [ "$ro" = "1" ]; then
 		awk -v section="$section" -v key="$key" '
 			BEGIN { in_sec=0 }
-			$0 ~ "^" section ":[[:space:]]*$" { in_sec=1; next }
+			$0 ~ "^" section "[[:space:]]*:[[:space:]]*(#.*)?$" { in_sec=1; next }
 			in_sec && $0 ~ "^[A-Za-z0-9_]+:" { in_sec=0 }
-			in_sec && $0 ~ "^[[:space:]]+" key ":" {
+			in_sec && $0 ~ "^[[:space:]]+" key "[[:space:]]*:" {
 				sub(/^[[:space:]]+[^:]+:[[:space:]]*/, "")
 				print
 				exit
@@ -892,10 +948,10 @@ config_editor()
 	tmp="$file.tmp.$$"
 	awk -v section="$section" -v key="$key" -v value="$value" '
 		BEGIN { in_sec=0; done=0 }
-		$0 ~ "^" section ":[[:space:]]*$" { in_sec=1; print; next }
+		$0 ~ "^" section "[[:space:]]*:[[:space:]]*(#.*)?$" { in_sec=1; print; next }
 		in_sec && $0 ~ "^[A-Za-z0-9_]+:" { in_sec=0 }
-		in_sec && !done && $0 ~ "^[[:space:]]+" key ":" {
-			match($0, "^[[:space:]]+" key ":")
+		in_sec && !done && $0 ~ "^[[:space:]]+" key "[[:space:]]*:" {
+			match($0, "^[[:space:]]+" key "[[:space:]]*:")
 			print substr($0, 1, RLENGTH) " " value
 			done=1
 			next
@@ -915,7 +971,7 @@ config_editor()
 }
 
 boot_service() {
-	rm -f /var/run/AdGserverdis >/dev/null 2>&1
+	rm -f "$ADG_RUN_DIR/AdGserverdis" >/dev/null 2>&1
 	config_load "${CONFIGURATION}"
 	config_get waitonboot $CONFIGURATION waitonboot "0"
 	config_get_bool enabled $CONFIGURATION enabled 0
@@ -1012,10 +1068,10 @@ start_lease_sync()
 }
 
 start_service() {
-	rm -f /var/run/AdGserverdis >/dev/null 2>&1
+	rm -f "$ADG_RUN_DIR/AdGserverdis" >/dev/null 2>&1
 	config_load "${CONFIGURATION}"
 	local start_token="$$-$(date +%s)"
-	echo "$start_token" > /var/run/AdGstarttoken
+	echo "$start_token" > "$ADG_RUN_DIR/AdGstarttoken"
 
 	config_get hashpass $CONFIGURATION hashpass ""
 	config_get configpath $CONFIGURATION configpath "/etc/AdGuardHome.yaml"
@@ -1075,6 +1131,20 @@ start_service() {
 	config_get binpath $CONFIGURATION binpath "/usr/bin/AdGuardHome"
 	mkdir -p "${binpath%/*}"
 
+	# Keep the version shown in LuCI in sync with the actual core binary, so a
+	# sysupgrade that replaces the core does not leave the UI on the version of
+	# the previous binary.
+	if [ -x "$binpath" ]; then
+		local core_ver
+		core_ver="$("$binpath" --version 2>/dev/null | grep -oE 'v[0-9.]+(-[A-Za-z0-9.]+)?' | head -n1)"
+		if [ -n "$core_ver" ] && [ "$core_ver" != "$(uci -q get AdGuardHome.AdGuardHome.version)" ]; then
+			uci -q set AdGuardHome.AdGuardHome.version="$core_ver"
+			uci -q set AdGuardHome.AdGuardHome.binmtime="$(stat -c %Y "$binpath" 2>/dev/null)"
+			uci -q commit AdGuardHome
+			logger -t AdGuardHome -p daemon.notice "core version updated to $core_ver"
+		fi
+	fi
+
 	ADDITIONAL_ARGS="-c $configpath -w $workdir"
 	config_get httpport $CONFIGURATION httpport 3000
 	ADDITIONAL_ARGS="$ADDITIONAL_ARGS -p $httpport"
@@ -1097,7 +1167,7 @@ start_service() {
 			"core $binpath differs from the firmware image /rom$binpath; the packaged core is restored on the next sysupgrade unless $binpath is kept in upprotect"
 	fi
 	config_get logfile $CONFIGURATION logfile ""
-	mkdir -p /lib/upgrade/keep.d
+	mkdir -p "$ADG_KEEP_D"
 	{
 		for item in $upprotect; do
 			item="${item//\$binpath/$binpath}"
@@ -1106,7 +1176,7 @@ start_service() {
 			item="${item//\$logfile/$logfile}"
 			[ -n "$item" ] && echo "$item"
 		done
-	} > /lib/upgrade/keep.d/luci-app-adguardhome
+	} > "$ADG_KEEP_D/luci-app-adguardhome"
 
 	[ -n "$logfile" ] && ADDITIONAL_ARGS="$ADDITIONAL_ARGS -l $logfile"
 
@@ -1196,10 +1266,13 @@ start_service() {
 	fi
 
 	procd_set_param command $binpath $ADDITIONAL_ARGS
-	# Do not watch the YAML: AGH itself writes it when settings are changed
-	# in its web UI, and restarting the daemon on every write causes port
-	# races.  The LuCI YAML editor reloads explicitly in its on_commit.
-	procd_set_param file "/etc/hosts"
+	# Do not watch /etc/hosts here.  odhcpd/dnsmasq and addhost.sh rewrite
+	# it frequently; a procd file watch restarts the service, and
+	# start_service kills the old daemon before starting a new one.  That
+	# produced a restart loop with no listener and no procd instance.
+	# addhost.sh already reloads explicitly after changing /etc/hosts.
+	# The YAML is not watched either: AGH writes it from its web UI, and the
+	# LuCI YAML editor reloads explicitly in its on_commit.
 	procd_close_instance
 
 	if [ -f "$configpath" ]; then
@@ -1221,7 +1294,7 @@ start_service() {
 	echo "AdGuardHome service enabled (switch=$enabled)"
 
 	(sleep 15
-		[ "$(cat /var/run/AdGstarttoken 2>/dev/null)" = "$start_token" ] || exit 0
+		[ "$(cat "$ADG_RUN_DIR/AdGstarttoken" 2>/dev/null)" = "$start_token" ] || exit 0
 		[ "$(uci -q get AdGuardHome.AdGuardHome.enabled 2>/dev/null)" = "1" ] || exit 0
 		local_dns_port="$(config_editor "dns.port" "" "$configpath" 2>/dev/null)"
 		if [ -n "$local_dns_port" ] && ! port_has_agh "$local_dns_port"; then
@@ -1234,7 +1307,7 @@ start_service() {
 
 reload_service()
 {
-	rm -f /var/run/AdGlucitest >/dev/null 2>&1
+	rm -f "$ADG_RUN_DIR/AdGlucitest" >/dev/null 2>&1
 	echo "AdGuardHome reloading"
 	# "reload" must not start a second instance while the old one still
 	# holds port 53; stop first, then start with the port preparation.
@@ -1280,18 +1353,18 @@ stop_service()
 	fi
 
 	echo "AdGuardHome service disabled"
-	touch /var/run/AdGserverdis
+	touch "$ADG_RUN_DIR/AdGserverdis"
 
 	# Belt and braces: if procd cannot terminate a stuck daemon, kill it
 	# after a grace period so the DNS port is released.
 	local binname oldpids
 	config_get binpath $CONFIGURATION binpath "/usr/bin/AdGuardHome"
 	binname="${binpath##*/}"
-	oldpids="$(pgrep "$binname" 2>/dev/null)"
+	oldpids="$(agh_pids 2>/dev/null)"
 	if [ -n "$binname" ] && [ -n "$oldpids" ]; then
 		(
 			sleep 8
-			[ -f /var/run/AdGserverdis ] || exit 0
+			[ -f "$ADG_RUN_DIR/AdGserverdis" ] || exit 0
 			# Do not kill anything if the service was re-enabled meanwhile.
 			[ "$(uci -q get AdGuardHome.AdGuardHome.enabled)" = "1" ] && exit 0
 			for pid in $oldpids; do

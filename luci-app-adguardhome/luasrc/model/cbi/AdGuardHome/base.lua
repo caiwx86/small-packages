@@ -14,16 +14,17 @@ local function read_dns_port(path)
 	local f = io.open(path, "r")
 	if not f then return nil end
 	local in_dns = false
-	local port
+	-- AdGuard Home uses DNS port 53 when the YAML value is empty or omitted.
+	local port = "53"
 	for line in f:lines() do
-		if line:match("^dns:%s*$") then
+		if line:match("^dns:%s*$") or line:match("^dns:%s*#") then
 			in_dns = true
 		elseif line:match("^%S") then
 			in_dns = false
 		elseif in_dns then
 			local p = line:match("^%s+port:%s*(%d+)")
 			if p then
-				port = p
+				port = p == "0" and "53" or p
 				break
 			end
 		end
@@ -62,10 +63,6 @@ s = m:section(NamedSection, "AdGuardHome", "AdGuardHome", translate("基本设�
 o = s:option(Flag, "enabled", translate("Enable"))
 o.default = "0"
 o.optional = false
-o.template = "AdGuardHome/enable_switch"
-o.cfgvalue = function()
-	return service_running() and "1" or "0"
-end
 
 o = s:option(Value, "httpport", translate("Browser management port"))
 o.placeholder = "3000"
@@ -98,16 +95,12 @@ o:value("exchange", translate("使用 53 端口替代 dnsmasq"))
 o.default = "none"
 o.optional = true
 
-o = s:option(DynamicList, "wan_ifname", translate("WAN 侧排除接口"),
-	translate("从这些接口进入的 53 端口 DNS 请求不会重定向到 AdGuard Home，避免在 WAN 侧形成开放解析器。"))
+local wan_dev = uci:get("network", "wan", "device") or "wan"
+o = s:option(Flag, "wan_exclude", translate("排除 WAN 接口") .. " (" .. wan_dev .. ")",
+	translate("勾选后，从 WAN 接口进入的 53 端口 DNS 请求不会重定向到 AdGuard Home，避免在 WAN 侧形成开放解析器。"))
+o.default = "0"
+o.optional = true
 o.rmempty = true
-o.datatype = "string"
-local netmod_ok, netmod = pcall(require, "luci.sys.net")
-if netmod_ok and netmod and netmod.devices then
-	for _, dev in ipairs(netmod.devices()) do
-		o:value(dev, dev)
-	end
-end
 
 -- ============================================================
 -- Section 2: Paths & Logs

@@ -32,10 +32,14 @@ function badge(text, kind) {
 }
 
 function row(label, value) {
-	return E('div', { 'style': 'margin:.3em 0' }, [
-		E('strong', {}, [ label + ': ' ]),
-		value
-	]);
+	// E() only flattens one level: a nested array would be stringified into
+	// "[object HTMLSpanElement]", so append the elements one by one.
+	var kids = [ E('strong', {}, [ label + ': ' ]) ];
+	if (Array.isArray(value))
+		kids = kids.concat(value);
+	else
+		kids.push(value);
+	return E('div', { 'style': 'margin:.3em 0' }, kids);
 }
 
 return view.extend({
@@ -66,6 +70,22 @@ return view.extend({
 		});
 	},
 
+	vipWarning: function (cfg) {
+		if (!cfg.vip || !cfg.subnet || cfg.subnet.indexOf('/') < 0)
+			return '';
+		var parts = cfg.subnet.split('/');
+		var bits = parseInt(parts[1], 10);
+		if ([ 8, 16, 24 ].indexOf(bits) < 0)
+			return '';
+		var n = bits / 8;
+		var net = parts[0].split('.').slice(0, n).join('.');
+		var vip = String(cfg.vip).split('.').slice(0, n).join('.');
+		if (net === vip)
+			return '';
+		return T('VIP 不在接口子网（' + cfg.subnet + '）内，LAN 客户端无法访问',
+			'VIP is outside the interface subnet (' + cfg.subnet + '); LAN clients cannot reach it');
+	},
+
 	peerValue: function (peer) {
 		var state;
 		if (peer.alive === true)
@@ -78,10 +98,17 @@ return view.extend({
 	},
 
 	renderStatus: function (st) {
-		if (st.error)
+		if (st.error) {
+			var hint = /permission|denied|权限/i.test(st.error)
+				? E('p', { 'style': 'color:#616161' }, [ T(
+					'提示：这是 rpcd 拒绝执行状态脚本。请确认已安装最新版本，并执行 /etc/init.d/rpcd restart 后刷新页面。',
+					'Hint: rpcd denied the status script. Make sure the latest package is installed, then run /etc/init.d/rpcd restart and reload this page.') ])
+				: '';
 			return E('div', { 'class': 'cbi-section' }, [
-				E('p', {}, T('无法读取状态：', 'Cannot read status: ') + st.error)
+				E('p', {}, T('无法读取状态：', 'Cannot read status: ') + st.error),
+				hint
 			]);
+		}
 
 		var svc = st.service || {};
 		var cfg = st.config || {};
@@ -90,8 +117,11 @@ return view.extend({
 		var fw = st.firewall || {};
 		var nodes = [];
 
+		var vipWarn = this.vipWarning(cfg);
+
 		nodes.push(E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, [ T('运行状态', 'Service status') ]),
+			(vipWarn ? E('p', { 'style': 'color:#c62828;font-weight:bold' }, [ vipWarn ]) : ''),
 			row(T('服务', 'Service'), svc.running ? badge(T('运行中', 'running'), 'ok') : badge(T('已停止', 'stopped'), 'bad')),
 			row(T('角色', 'Role'), String(cfg.role || '-')),
 			row(T('VIP', 'VIP'), (cfg.vip || '-') + ' @ ' + (cfg.interface || '-')),
@@ -159,5 +189,10 @@ return view.extend({
 		poll.add(L.bind(this.refresh, this), 5);
 
 		return E('div', {}, [ this.statusNode, buttons ]);
-	}
+	},
+
+	// Status page only: suppress LuCI's standard Save/Apply footer.
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
 });
