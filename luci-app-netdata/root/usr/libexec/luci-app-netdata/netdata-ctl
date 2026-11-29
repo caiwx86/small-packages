@@ -385,6 +385,33 @@ generate_cert() {
 
 # Reuses the LuCI/nginx certificate when possible, otherwise generates one.
 # Sets CERT and KEY.
+# Netdata (OpenSSL) only loads PEM encoded certificates; LuCI/uhttpd
+# certificates may be DER, which makes netdata fall back to plaintext with
+# "SSL cannot check the private key: PEM routines::no start line".
+as_pem_cert() {
+	local src="$1" dst="$2"
+	[ -r "$src" ] || return 1
+	if head -n 1 "$src" 2>/dev/null | grep -q 'BEGIN CERTIFICATE'; then
+		[ "$src" = "$dst" ] || cp -f "$src" "$dst" || return 1
+	else
+		"$OPENSSL" x509 -inform DER -in "$src" -out "$dst" 2>/dev/null || return 1
+	fi
+	chmod 0644 "$dst" 2>/dev/null
+	return 0
+}
+
+as_pem_key() {
+	local src="$1" dst="$2"
+	[ -r "$src" ] || return 1
+	if head -n 1 "$src" 2>/dev/null | grep -q 'PRIVATE KEY'; then
+		[ "$src" = "$dst" ] || cp -f "$src" "$dst" || return 1
+	else
+		"$OPENSSL" pkey -inform DER -in "$src" -out "$dst" 2>/dev/null || return 1
+	fi
+	chmod 0600 "$dst" 2>/dev/null
+	return 0
+}
+
 setup_tls() {
 	local pair cert key changed=0
 
@@ -398,6 +425,13 @@ setup_tls() {
 	cert=$(echo "$pair" | awk '{print $1}')
 	key=$(echo "$pair" | awk '{print $2}')
 	[ -n "$cert" ] && [ -n "$key" ] && [ -r "$cert" ] && [ -r "$key" ] || return 1
+
+	# Normalise into /etc/netdata as PEM (netdata cannot read DER), and use the
+	# normalised copy from now on.
+	as_pem_cert "$cert" "$CERT_DEFAULT" || return 1
+	as_pem_key "$key" "$KEY_DEFAULT" || return 1
+	cert="$CERT_DEFAULT"
+	key="$KEY_DEFAULT"
 
 	[ "$(uci_get enable_ssl)" = "1" ] || { uci_set enable_ssl 1; changed=1; }
 	[ "$(uci_get cert_file)" = "$cert" ] || { uci_set cert_file "$cert"; changed=1; }
