@@ -89,18 +89,9 @@ return view.extend({
 			uci.load('netdata'),
 			fetchStatus()
 		]).then(function(res) {
-			var st = res[1] || {};
-
-			if (!isHttps())
-				return [ res[0], st ];
-
-			return fs.exec(CTL, [ 'ensure', 'https' ]).then(function(r) {
-				var extra = parseStatus(r.stdout);
-				Object.keys(extra).forEach(function(k) { st[k] = extra[k]; });
-				return [ res[0], st ];
-			}, function() {
-				return [ res[0], st ];
-			});
+			// TLS is opt-in (enable_ssl): never flip it on implicitly just
+			// because LuCI happens to be served over HTTPS.
+			return [ res[0], res[1] || {} ];
 		});
 	},
 
@@ -190,6 +181,11 @@ return view.extend({
 			o.value(currentBind, currentBind + ' ' + _('（当前自定义值）'));
 
 		o.description = _('Netdata 本身的访问控制仍然生效；如需从外网访问，请另行配置防火墙。');
+
+		o = s.option(form.Flag, 'enable_ssl', _('使用 HTTPS'));
+		o.default = '0';
+		o.rmempty = false;
+		o.description = _('勾选后复用 LuCI 证书为 Netdata 开启原生 TLS；不勾选则使用 HTTP（默认）。');
 
 		var feat = m.section(form.TypedSection, 'netdata', _('功能设置'));
 		feat.anonymous = true;

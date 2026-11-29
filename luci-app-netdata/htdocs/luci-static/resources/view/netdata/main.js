@@ -89,18 +89,9 @@ return view.extend({
 			uci.load('netdata'),
 			fetchStatus()
 		]).then(function(res) {
-			var st = res[1] || {};
-
-			if (!isHttps())
-				return [ res[0], st ];
-
-			return fs.exec(CTL, [ 'ensure', 'https' ]).then(function(r) {
-				var extra = parseStatus(r.stdout);
-				Object.keys(extra).forEach(function(k) { st[k] = extra[k]; });
-				return [ res[0], st ];
-			}, function() {
-				return [ res[0], st ];
-			});
+			// TLS is opt-in (enable_ssl): never flip it on implicitly just
+			// because LuCI happens to be served over HTTPS.
+			return [ res[0], res[1] || {} ];
 		});
 	},
 

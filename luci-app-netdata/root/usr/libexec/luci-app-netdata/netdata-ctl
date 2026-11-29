@@ -667,7 +667,7 @@ stop_service() {
 }
 
 apply_all() {
-	local scheme="$1" rc=0 oldport oldbind oldcert oldkey oldssl=0 was_running ssl_changed=0 conf_changed=0 oldhash newhash
+	local scheme="$1" rc=0 oldport oldbind oldcert oldkey oldssl=0 was_running ssl_changed=0 conf_changed=0 oldhash newhash probe_port
 
 	read_uci_config
 	valid_port "$PORT" || { echo "ERROR invalid port: $PORT"; exit 1; }
@@ -677,18 +677,29 @@ apply_all() {
 	oldbind=$(conf_get 'bind to')
 	oldcert=$(conf_get 'ssl certificate')
 	oldkey=$(conf_get 'ssl key')
-	is_ssl_enabled && oldssl=1
+	# The LuCI form saves UCI before apply runs, so the previous mode has to be
+	# derived from the running service / current netdata.conf instead of UCI.
+	if [ -n "$oldcert" ] && [ -n "$oldkey" ]; then
+		oldssl=1
+	fi
+	if is_running; then
+		probe_port=$(conf_get 'default port')
+		[ -n "$probe_port" ] || probe_port=$(uci_get port)
+		tls_probe "$probe_port" && oldssl=1
+	fi
 
 	was_running=0
 	is_running && was_running=1
 
-	# HTTPS pages use natively encrypted Netdata when the build supports it.
-	if [ "$scheme" = "https" ] || [ "$(uci_get enable_ssl)" = "1" ]; then
+	# TLS is opt-in: enable_ssl=1 means "reuse the LuCI certificate". The page
+	# scheme is deliberately ignored so that HTTP stays HTTP until the user
+	# ticks the option.
+	if [ "$(uci_get enable_ssl)" = "1" ]; then
 		if setup_tls; then
 			if [ "$oldcert" != "$CERT" ] || [ "$oldkey" != "$KEY" ]; then
 				ssl_changed=1
 			fi
-		elif [ "$scheme" = "https" ]; then
+		else
 			uci_set enable_ssl 0
 			uci_commit
 			rc=1
@@ -702,6 +713,14 @@ apply_all() {
 	oldhash=$(conf_hash)
 	update_conf "$PORT" "$BIND" || { echo "ERROR cannot write $CONF"; exit 1; }
 	apply_options
+
+	# HTTPS disabled: make sure the plaintext mode does not keep stale ssl
+	# options (the init would blank them too, but not every tree ships it).
+	if [ "$(uci_get enable_ssl)" != "1" ]; then
+		conf_set web 'ssl certificate' ''
+		conf_set web 'ssl key' ''
+	fi
+
 	newhash=$(conf_hash)
 	[ "$oldhash" != "$newhash" ] && conf_changed=1
 
