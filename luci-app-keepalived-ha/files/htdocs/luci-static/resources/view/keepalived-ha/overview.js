@@ -7,6 +7,23 @@
 var STATUS_CMD = '/usr/libexec/keepalived-ha/status.sh';
 var INITD = '/etc/init.d/keepalived-ha';
 
+// 65 -> 1m 5s, 3725 -> 1h 2m, 90061 -> 1d 1h; at most two units.
+function fmtDuration(sec) {
+	sec = parseInt(sec, 10);
+	if (!(sec > 0))
+		return '0s';
+	var d = Math.floor(sec / 86400);
+	var h = Math.floor((sec % 86400) / 3600);
+	var m = Math.floor((sec % 3600) / 60);
+	var s = sec % 60;
+	var parts = [];
+	if (d) parts.push(d + 'd');
+	if (h) parts.push(h + 'h');
+	if (m) parts.push(m + 'm');
+	if (s || parts.length === 0) parts.push(s + 's');
+	return parts.slice(0, 2).join(' ');
+}
+
 function T(zh, en) {
 	var lang = '';
 	if (typeof L !== 'undefined' && L.env && (L.env.lang || L.env.language))
@@ -119,16 +136,43 @@ return view.extend({
 
 		var vipWarn = this.vipWarning(cfg);
 
+		var running = !!svc.running;
+		var stateColor = running ? '#2e7d32' : '#c62828';
+		var instName = (st.instances && st.instances[0] && st.instances[0].name) || '-';
+
+		function stat(label, value) {
+			var kids = Array.isArray(value) ? value : [ value ];
+			return E('div', {}, [
+				E('div', { 'style': 'font-size:12px;opacity:.62;margin-bottom:4px' }, [ label ]),
+				E('div', { 'style': 'font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px' }, kids)
+			]);
+		}
+
 		nodes.push(E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, [ T('运行状态', 'Service status') ]),
 			(vipWarn ? E('p', { 'style': 'color:#c62828;font-weight:bold' }, [ vipWarn ]) : ''),
-			row(T('服务', 'Service'), svc.running ? badge(T('运行中', 'running'), 'ok') : badge(T('已停止', 'stopped'), 'bad')),
-			row(T('角色', 'Role'), String(cfg.role || '-')),
-			row(T('VIP', 'VIP'), (cfg.vip || '-') + ' @ ' + (cfg.interface || '-')),
-			row(T('对端', 'Peer'), this.peerValue(peer)),
-			row(T('防火墙放行 VRRP', 'VRRP firewall rule'), fw.vrrp ? badge(T('已放行', 'present'), 'ok') : badge(T('缺失', 'missing'), 'bad')),
-			row(T('健康检查', 'Health checks'), checks.ok === true ? badge(T('正常', 'healthy'), 'ok') : (checks.ok === false ? badge(T('异常', 'failing'), 'bad') : badge(T('未配置', 'not configured'), 'idle'))),
-			(st.splitbrain ? E('p', { 'style': 'color:#c62828;font-weight:bold' }, [ T('检测到脑裂风险：收到来自其它 Master 的 VRRP 通告', 'Split-brain suspected: VRRP advertisements from a foreign master') ]) : '')
+			E('div', { 'style': 'display:flex;align-items:center;justify-content:space-between;gap:24px;padding:2px 0 16px;border-bottom:1px solid rgba(128,128,128,.22)' }, [
+				E('div', { 'style': 'display:flex;align-items:center;gap:14px;min-width:0' }, [
+					E('span', { 'style': 'width:12px;height:12px;border-radius:50%;flex:none;background:%s;box-shadow:0 0 0 4px %s22'.format(stateColor, stateColor) }),
+					E('div', { 'style': 'min-width:0' }, [
+						E('div', { 'style': 'font-size:22px;font-weight:700;line-height:1.2' }, [ running ? T('运行中', 'Running') : T('已停止', 'Stopped') ]),
+						E('div', { 'style': 'font-size:13px;opacity:.62;margin-top:3px' }, [ T('角色 ', 'Role ') + (cfg.role || '-') + ' · ' + T('实例 ', 'Instance ') + instName ])
+					])
+				]),
+				E('div', { 'style': 'text-align:right;flex:none' }, [
+					E('div', { 'style': 'font-size:12px;opacity:.62' }, [ 'VIP' ]),
+					E('div', { 'style': 'font-size:20px;font-weight:700;line-height:1.3' }, [
+						cfg.vip || '-',
+						E('span', { 'style': 'font-size:12px;font-weight:400;opacity:.62;margin-left:4px' }, [ '@ ' + (cfg.interface || '-') ])
+					])
+				])
+			]),
+			E('div', { 'style': 'display:flex;gap:40px;flex-wrap:wrap;padding-top:14px' }, [
+				stat(T('对端', 'Peer'), this.peerValue(peer)),
+				stat(T('防火墙放行 VRRP', 'VRRP firewall'), fw.vrrp ? badge(T('已放行', 'present'), 'ok') : badge(T('缺失', 'missing'), 'bad')),
+				stat(T('健康检查', 'Health checks'), checks.ok === true ? badge(T('正常', 'healthy'), 'ok') : (checks.ok === false ? badge(T('异常', 'failing'), 'bad') : badge(T('未配置', 'not configured'), 'idle')))
+			]),
+			(st.splitbrain ? E('p', { 'style': 'color:#c62828;font-weight:bold;margin-top:10px' }, [ T('检测到脑裂风险：收到来自其它 Master 的 VRRP 通告', 'Split-brain suspected: VRRP advertisements from a foreign master') ]) : '')
 		]));
 
 		var rows = (st.instances || []).map(function (i) {
@@ -140,7 +184,7 @@ return view.extend({
 				E('td', { 'class': 'td' }, [ String(i.priority) ]),
 				E('td', { 'class': 'td' }, [ i.state === 'MASTER' ? badge('MASTER', 'ok') : badge(i.state, 'idle') ]),
 				E('td', { 'class': 'td' }, [ i.bound ? badge(T('已绑定', 'bound'), 'ok') : badge(T('未绑定', 'not bound'), 'warn') ]),
-				E('td', { 'class': 'td' }, [ String(i.since || 0) + 's' ])
+				E('td', { 'class': 'td' }, [ fmtDuration(i.since) ])
 			]);
 		});
 
