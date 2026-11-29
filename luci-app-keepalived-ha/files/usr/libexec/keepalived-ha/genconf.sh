@@ -282,6 +282,8 @@ emit_instance() {
 	fi
 
 	INST_NAME=$(ka_cfg general instance_name VI_LAN)
+	ka_valid_name "$INST_NAME" || err "invalid instance_name '$INST_NAME' (use letters, digits, dot, dash or underscore)"
+	[ -n "$INST_NAME" ] || INST_NAME=VI_LAN
 	[ -n "$VIP" ] && emit_instance "$INST_NAME" "$IFACE" "$VRID" "$PRIO" "$VIP" "" "$PEER_IP" "$VIP_PREFIX" ""
 	[ -n "$VIP6" ] && emit_instance "$(printf '%s_v6' "$INST_NAME")" "$IFACE" "$VRID" "$PRIO" "" "$VIP6" "" "$VIP_PREFIX" "$PEER_IP6"
 
