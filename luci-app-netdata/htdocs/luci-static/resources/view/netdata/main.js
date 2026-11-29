@@ -441,6 +441,10 @@ function emptyState(view, st, known, running, url, port) {
 
 		if (st.tls === '1') {
 			text = _('点击“启用 HTTPS”将复用 LuCI 证书并重启 Netdata，随后仪表板会以加密连接显示在下方。');
+
+			if (st.tls_error)
+				text += ' ' + _('上次启用失败：%s').format(st.tls_error);
+
 			actions.push(actionButton(_('启用 HTTPS'), '🔒', ui.createHandlerFn(view, 'enableHttps'), 'primary'));
 		}
 		else {

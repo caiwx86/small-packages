@@ -322,9 +322,12 @@ return view.extend({
 
 		return fs.exec(CTL, [ 'ensure', 'https' ]).then(function(res) {
 			var st = parseStatus(res.stdout);
-			ui.addNotification(null, E('p',
-				st.ssl === '1' ? _('HTTPS 已启用。') : _('无法启用 HTTPS，请检查证书与 netdata-ssl。')),
-				st.ssl === '1' ? 'info' : 'error');
+			var ok = st.ssl === '1';
+			var msg = ok ? _('HTTPS 已启用。')
+				: (st.tls_error ? _('无法启用 HTTPS：%s').format(st.tls_error)
+				                : _('无法启用 HTTPS，请检查证书与 netdata-ssl。'));
+
+			ui.addNotification(null, E('p', msg), ok ? 'info' : 'error');
 			return view.refreshStatus();
 		}).catch(function(e) {
 			ui.addNotification(null, E('p', e.message), 'error');
@@ -383,14 +386,21 @@ function updateTlsNote(el, st, view) {
 	}
 
 	if (isHttps()) {
-		el.appendChild(E('div', { 'class': 'nd-note' }, [
+		var children = [];
+
+		if (st.tls_error)
+			children.push(E('p', { 'class': 'nd-note error', 'style': 'margin:0 0 8px' },
+				_('上次启用失败：%s').format(st.tls_error)));
+
+		children.push(
 			E('p', { 'style': 'margin:0 0 8px' },
 				_('当前页面使用 HTTPS，但 Netdata 尚未启用加密连接。启用时会自动复用 LuCI 证书并重启服务。')),
 			E('button', {
 				'class': 'nd-btn primary',
 				'click': ui.createHandlerFn(view, 'enableHttps')
-			}, [ E('span', { 'aria-hidden': 'true' }, '🔒'), _('启用 HTTPS') ])
-		]));
+			}, [ E('span', { 'aria-hidden': 'true' }, '🔒'), _('启用 HTTPS') ]));
+
+		el.appendChild(E('div', { 'class': 'nd-note' }, children));
 		return;
 	}
 

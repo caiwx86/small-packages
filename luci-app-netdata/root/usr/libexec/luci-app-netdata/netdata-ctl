@@ -446,6 +446,19 @@ wait_running() {
 	return 1
 }
 
+# Compare the public key of the certificate with the one derived from the
+# private key: a mismatched pair makes SSL_CTX_check_private_key() fail and
+# netdata silently falls back to plaintext.
+cert_key_match() {
+	local c="$1" k="$2" a b
+	[ -r "$c" ] && [ -r "$k" ] || return 2
+	[ -x "$OPENSSL" ] || return 2
+	a=$(timeout 5 "$OPENSSL" x509 -in "$c" -noout -pubkey 2>/dev/null | md5sum | awk '{print $1}')
+	b=$(timeout 5 "$OPENSSL" pkey -in "$k" -pubout 2>/dev/null | md5sum | awk '{print $1}')
+	[ -n "$a" ] && [ "$a" = "$b" ] && return 0
+	return 1
+}
+
 tls_error_set() {
 	mkdir -p "$(dirname "$TLS_ERROR_FILE")" 2>/dev/null
 	printf '%s\n' "$1" > "$TLS_ERROR_FILE" 2>/dev/null
@@ -465,7 +478,7 @@ netdata_tls_log() {
 # disable HTTPS and record why instead of letting the browser fail with
 # "SSL received a record that exceeded the maximum permissible length".
 enforce_tls() {
-	local port rc
+	local port rc pair
 
 	[ "$(uci_get enable_ssl)" = "1" ] || return 0
 	is_running || return 0
@@ -492,7 +505,13 @@ enforce_tls() {
 	uci_commit
 	"$INIT" restart >/dev/null 2>&1
 	wait_running
-	tls_error_set "netdata did not serve TLS on port $port; HTTPS disabled. $(netdata_tls_log)"
+	cert_key_match "$(uci_get cert_file)" "$(uci_get key_file)"
+	case $? in
+		0) pair=ok ;;
+		1) pair=MISMATCH ;;
+		*) pair=unknown ;;
+	esac
+	tls_error_set "netdata did not serve TLS on port $port (cert/key: $pair); HTTPS disabled. $(netdata_tls_log)"
 	log "TLS handshake failed, HTTPS disabled"
 	return 1
 }
@@ -698,10 +717,10 @@ ensure_setup() {
 	local scheme="$1"
 
 	if [ "$scheme" = "https" ] && setup_tls; then
+		# 点击“启用 HTTPS”时即使配置没变也要真的验证一次握手，
+		# 否则“已配置但没生效”的状态会一直保持。
 		if is_running; then
-			if [ "$(conf_get 'ssl certificate')" != "$CERT" ] || [ "$(conf_get 'ssl key')" != "$KEY" ]; then
-				restart_service quiet >/dev/null 2>&1
-			fi
+			enforce_tls >/dev/null 2>&1
 		fi
 	fi
 
