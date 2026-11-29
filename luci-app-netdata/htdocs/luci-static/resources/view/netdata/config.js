@@ -241,8 +241,6 @@ return view.extend({
 		o.rmempty = false;
 		o.description = _('需要另外安装 fping。');
 
-		var formEl = m.render();
-
 		var tlsNote = E('div', { 'id': 'nd-tls-note' });
 		updateTlsNote(tlsNote, st, this);
 
@@ -254,16 +252,21 @@ return view.extend({
 			}, [ E('span', { 'aria-hidden': 'true' }, '⌘'), _('编辑 netdata.conf') ])
 		]);
 
-		return E('div', { 'class': 'nd nd-config' }, [
-			E('link', {
-				'rel': 'stylesheet',
-				'href': L.resource('netdata/ui.css')
-			}),
-			hero,
-			tlsNote,
-			formEl,
-			advanced
-		]);
+		// This LuCI renders form maps asynchronously: m.render() returns a
+		// Promise, it must be awaited instead of being embedded as a child
+		// (which would show "[object Promise]" and no form at all).
+		return m.render().then(function(formEl) {
+			return E('div', { 'class': 'nd nd-config' }, [
+				E('link', {
+					'rel': 'stylesheet',
+					'href': L.resource('netdata/ui.css')
+				}),
+				hero,
+				tlsNote,
+				formEl,
+				advanced
+			]);
+		});
 	},
 
 	handleSaveApply: function(ev, mode) {

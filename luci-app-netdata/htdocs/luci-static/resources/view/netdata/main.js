@@ -109,7 +109,7 @@ return view.extend({
 		this._url = url;
 		this._sig = (running ? '1' : '0') + '|' + (st.ssl || '0') + '|' + port;
 
-		var httpsNote = null;
+		var httpsNote = E([]);
 
 		if (running && st.ssl === '1' && st.tls !== '1')
 			httpsNote = note(_('检测到 HTTPS 配置，但当前 Netdata 构建可能不支持 TLS。'), 'error');
