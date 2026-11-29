@@ -240,13 +240,11 @@ git checkout v2.0.0-tests -- tests                   # 需要时恢复
 
 历史测试报告见 `docs/TEST-REPORT.md`（归档时 46 / 46 通过）。改动明细见 `docs/CHANGE-LIST.md`；会话同步见 `docs/CONNTRACKD.md`。
 
-## 13. 界面预览（真机截图）
+## 13. 界面说明
 
-> 截图来自 LibWrt 25.12 + LuCI 26 真机（10.0.10.2）。所有页面右下角只有一组保存按钮；设置页默认只展开“基本参数”。
 
 ### 13.1 概览
 
-![概览](docs/screenshots/overview.png)
 
 - 运行状态：服务是否运行、角色、VIP 与所在接口、对端可达性、防火墙 VRRP 放行、健康检查结果
 - VIP 不在接口子网时显示红色告警（LAN 客户端无法访问该 VIP）
@@ -255,7 +253,6 @@ git checkout v2.0.0-tests -- tests                   # 需要时恢复
 
 ### 13.2 设置 · 基本参数
 
-![基本参数](docs/screenshots/settings-basic.png)
 
 - 角色、接口（下拉框，列出本机真实网口）、VIP/掩码、VRID、优先级、通告间隔、VRRP 版本与认证
 - 抢占开关与抢占延迟（默认 30 秒）
@@ -264,7 +261,6 @@ git checkout v2.0.0-tests -- tests                   # 需要时恢复
 
 ### 13.3 设置 · 健康检查
 
-![健康检查](docs/screenshots/settings-health.png)
 
 - 检查目标支持 ping、tcp、http、cmd 四类，英文逗号分隔
 - 判定方式：全部通过 / 任一通过
@@ -272,21 +268,18 @@ git checkout v2.0.0-tests -- tests                   # 需要时恢复
 
 ### 13.4 设置 · 服务联动
 
-![服务联动](docs/screenshots/settings-service.png)
 
 - 成为 MASTER 时执行的动作（start/stop/restart/ignore），回到 BACKUP 时的动作
 - 只有打开“启用服务联动”才显示服务名与动作选项
 
 ### 13.5 设置 · 通知
 
-![通知](docs/screenshots/settings-notify.png)
 
 - hotplug 事件：状态变化时触发 /etc/hotplug.d/keepalived-ha/ 下的脚本
 - Webhook：只接受 http:// 与 https://，负载支持 @HOST@、@INSTANCE@、@STATE@ 占位符
 
 ### 13.6 设置 · 高级
 
-![高级](docs/screenshots/settings-advanced.png)
 
 - 看门狗间隔（对端可达性与状态刷新）
 - 脑裂检测（需要 tcpdump）
@@ -295,14 +288,12 @@ git checkout v2.0.0-tests -- tests                   # 需要时恢复
 
 ### 13.7 实例（多 VLAN）
 
-![实例](docs/screenshots/instances.png)
 
 - 主实例在“设置”页；这里为每个额外 VLAN 添加一个 VRRP 实例
 - 每个实例独立接口、VIP、VRID、优先级、对端 IP，VRID 不能重复
 
 ### 13.8 日志
 
-![日志](docs/screenshots/logs.png)
 
 - 实时显示最近的 keepalived 相关 syslog（默认 300 行，最多 2000 行）
 
