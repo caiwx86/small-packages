@@ -19,7 +19,7 @@ LUCI_DESCRIPTION:=Real-time performance monitoring with optional native HTTPS
 
 PKG_NAME:=luci-app-netdata
 PKG_VERSION:=1.0
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 
 PKG_MAINTAINER:=Anya Lin <hukk1996@gmail.com>
 PKG_LICENSE:=GPL-3.0

@@ -551,7 +551,7 @@ enforce_tls() {
 }
 
 print_status() {
-	local port bind pid ver ssl tls sslconf cert
+	local port bind pid ver ssl tls sslconf cert selfsigned cn subj iss
 
 	port=$(conf_get 'default port')
 	[ -n "$port" ] || port=$(uci_get port)
@@ -578,6 +578,17 @@ print_status() {
 	cert=$(conf_get 'ssl certificate')
 	[ -n "$cert" ] || cert=$(uci_get cert_file)
 
+	# The dashboard is embedded in an iframe; browsers refuse to load a
+	# self-signed certificate inside an iframe, so the UI needs to know.
+	selfsigned=0
+	cn=""
+	if [ -n "$cert" ] && [ -r "$cert" ] && [ -x "$OPENSSL" ]; then
+		subj=$(timeout 5 "$OPENSSL" x509 -in "$cert" -noout -subject 2>/dev/null | sed 's/^subject=//')
+		iss=$(timeout 5 "$OPENSSL" x509 -in "$cert" -noout -issuer 2>/dev/null | sed 's/^issuer=//')
+		[ -n "$subj" ] && [ "$subj" = "$iss" ] && selfsigned=1
+		cn=$(printf '%s' "$subj" | sed -n 's/.*CN[[:space:]]*=[[:space:]]*//p')
+	fi
+
 	echo "running=$(is_running && echo 1 || echo 0)"
 	echo "pid=$pid"
 	echo "enabled=$(is_enabled && echo 1 || echo 0)"
@@ -590,6 +601,8 @@ print_status() {
 	echo "tls=$tls"
 	echo "tls_error=$(cat "$TLS_ERROR_FILE" 2>/dev/null)"
 	echo "cert=$cert"
+	echo "cert_selfsigned=$selfsigned"
+	echo "cert_cn=$cn"
 	echo "version=$ver"
 }
 

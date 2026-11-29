@@ -193,8 +193,15 @@ return view.extend({
 		]);
 
 		var body;
+		var selfSigned = (st.ssl === '1' && st.cert_selfsigned === '1');
+		var forceEmbed = false;
 
-		if (running && url) {
+		try {
+			forceEmbed = window.sessionStorage.getItem('nd-force-embed') === '1';
+		}
+		catch (e) {}
+
+		if (running && url && !(selfSigned && !forceEmbed)) {
 			body = E('div', { 'class': 'nd-body' }, [
 				E('div', {
 					'class': 'nd-frame-wrap',
@@ -235,6 +242,9 @@ return view.extend({
 				if (iframe)
 					fitFrame(iframe);
 			});
+		}
+		else if (running && url) {
+			body = selfSignedState(this, st, url, port);
 		}
 		else {
 			body = emptyState(this, st, known, running, url, port);
@@ -337,6 +347,15 @@ return view.extend({
 		});
 	},
 
+	forceEmbed: function() {
+		try {
+			window.sessionStorage.setItem('nd-force-embed', '1');
+		}
+		catch (e) {}
+
+		window.location.reload();
+	},
+
 	enableHttps: function() {
 		return fs.exec(CTL, [ 'ensure', 'https' ]).then(function(res) {
 			var st = parseStatus(res.stdout);
@@ -421,6 +440,27 @@ function updateStatusDom(st, running) {
 	setChip('nd-chip-version', _('版本'), st.version || '-');
 	setChip('nd-chip-tls', _('连接'), st.ssl === '1' ? 'HTTPS' : 'HTTP');
 	setChip('nd-chip-enabled', _('开机自启'), st.enabled === '1' ? _('是') : _('否'));
+}
+
+function selfSignedState(view, st, url, port) {
+	var cn = st.cert_cn || st.cert || _('未知');
+
+	return E('div', { 'class': 'nd-body' }, [
+		E('div', { 'class': 'nd-empty' }, [
+			E('div', { 'class': 'nd-empty-icon' }, '🔐'),
+			E('h4', {}, _('自签名证书，浏览器会阻止内嵌仪表板')),
+			E('p', {}, _('Netdata 已启用 HTTPS，但证书是自签名证书（%s）。浏览器通常不允许在页面内加载自签名证书的页面，请点“新窗口打开”并在浏览器中信任一次，或为路由器配置受信任的证书。').format(cn)),
+			E('div', { 'class': 'nd-actions' }, [
+				E('a', {
+					'class': 'nd-btn primary',
+					'href': url,
+					'target': '_blank',
+					'rel': 'noopener'
+				}, [ E('span', { 'aria-hidden': 'true' }, '↗'), _('新窗口打开') ]),
+				actionButton(_('仍要尝试内嵌'), '▣', ui.createHandlerFn(view, 'forceEmbed'))
+			])
+		])
+	]);
 }
 
 function emptyState(view, st, known, running, url, port) {

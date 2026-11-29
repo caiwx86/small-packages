@@ -378,10 +378,16 @@ function updateTlsNote(el, st, view) {
 	}
 
 	if (st.ssl === '1') {
-		el.appendChild(E('div', { 'class': 'nd-note ok' }, [
+		var okNote = [
 			_('HTTPS 已启用，证书：'),
 			E('b', {}, st.cert || _('未知'))
-		]));
+		];
+
+		if (st.cert_selfsigned === '1')
+			okNote.push(E('span', { 'class': 'nd-sub' },
+				_('（自签名证书，浏览器可能阻止在页面内嵌，建议使用受信任证书或从新窗口打开）')));
+
+		el.appendChild(E('div', { 'class': 'nd-note ok' }, okNote));
 		return;
 	}
 
