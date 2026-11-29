@@ -10,6 +10,7 @@ CERT_DEFAULT=/etc/netdata/cert.crt
 KEY_DEFAULT=/etc/netdata/cert.key
 OPENSSL=/usr/bin/openssl
 NETDATA=/usr/sbin/netdata
+TLS_ERROR_FILE=/var/run/luci-app-netdata-tls.error
 
 [ "$(id -u)" = "0" ] || { echo "ERROR must run as root"; exit 1; }
 
@@ -47,9 +48,18 @@ is_enabled() {
 	ls /etc/rc.d/S*netdata >/dev/null 2>&1
 }
 
-# netdata-ssl carries TLS support and its init script applies the UCI
-# enable_ssl / cert_file / key_file options to netdata.conf.
+# TLS support is a property of the binary, not of the init script: the stock
+# netdata package ships an init without TLS handling while netdata-ssl ships one
+# with it. Ask the binary itself ("Native HTTPS: yes" in buildinfo) and only
+# fall back to the init marker for builds that do not support buildinfo.
 netdata_ssl_supported() {
+	local out
+	if [ -x "$NETDATA" ]; then
+		if out=$("$NETDATA" -W buildinfo 2>/dev/null) && [ -n "$out" ]; then
+			printf '%s\n' "$out" | grep -qi 'Native HTTPS:[[:space:]]*yes'
+			return $?
+		fi
+	fi
 	grep -q 'white_conf' "$INIT" 2>/dev/null
 }
 
@@ -304,6 +314,82 @@ is_ssl_enabled() {
 	[ -n "$c" ] && [ -n "$k" ] && [ -r "$c" ] && [ -r "$k" ]
 }
 
+# Real handshake against the local listener: a TLS endpoint answers with an
+# HTTP status line, a plaintext one makes s_client fail (or answer with
+# garbage). Returns 0 = TLS works, 1 = plaintext/broken, 2 = cannot test.
+tls_probe() {
+	local port="$1" out
+	[ -n "$port" ] || port=$(conf_get 'default port')
+	[ -n "$port" ] || port=$(uci_get port)
+	[ -x "$OPENSSL" ] || return 2
+	out=$(printf 'GET / HTTP/1.0\r\n\r\n' | timeout 5 "$OPENSSL" s_client -quiet -connect "127.0.0.1:$port" 2>/dev/null)
+	case "$out" in
+		*HTTP/1.*) return 0 ;;
+	esac
+	return 1
+}
+
+wait_running() {
+	local i=0
+	while [ $i -lt 12 ]; do
+		is_running && return 0
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+tls_error_set() {
+	mkdir -p "$(dirname "$TLS_ERROR_FILE")" 2>/dev/null
+	printf '%s\n' "$1" > "$TLS_ERROR_FILE" 2>/dev/null
+}
+
+tls_error_clear() {
+	rm -f "$TLS_ERROR_FILE" 2>/dev/null
+}
+
+netdata_tls_log() {
+	logread 2>/dev/null | grep -i netdata | grep -iE 'ssl|encrypt|cert' | tail -n 2 | tr '\n' ';'
+}
+
+# Verify that the running instance really serves TLS. A plain restart is not
+# always enough (procd may keep an instance that started before the config was
+# applied), so retry once with a hard stop/start; if it still speaks plaintext,
+# disable HTTPS and record why instead of letting the browser fail with
+# "SSL received a record that exceeded the maximum permissible length".
+enforce_tls() {
+	local port rc
+
+	[ "$(uci_get enable_ssl)" = "1" ] || return 0
+	is_running || return 0
+
+	port=$(conf_get 'default port')
+	[ -n "$port" ] || port=$(uci_get port)
+
+	tls_probe "$port"; rc=$?
+	[ "$rc" = "2" ] && return 0
+	[ "$rc" = "0" ] && { tls_error_clear; return 0; }
+
+	log "TLS handshake failed on port $port, doing a full restart"
+	"$INIT" stop >/dev/null 2>&1
+	sleep 2
+	"$INIT" start >/dev/null 2>&1
+
+	if wait_running && tls_probe "$port"; then
+		tls_error_clear
+		log "TLS handshake succeeded after a full restart"
+		return 0
+	fi
+
+	uci_set enable_ssl 0
+	uci_commit
+	"$INIT" restart >/dev/null 2>&1
+	wait_running
+	tls_error_set "netdata did not serve TLS on port $port; HTTPS disabled. $(netdata_tls_log)"
+	log "TLS handshake failed, HTTPS disabled"
+	return 1
+}
+
 print_status() {
 	local port bind pid ver ssl tls sslconf cert
 
@@ -319,6 +405,9 @@ print_status() {
 
 	ssl=0
 	[ "$tls" = "1" ] && is_ssl_enabled && ssl=1
+	if [ "$ssl" = "1" ] && is_running; then
+		tls_probe "$port" || ssl=0
+	fi
 
 	sslconf=0
 	if [ "$(uci_get enable_ssl)" = "1" ]; then
@@ -339,6 +428,7 @@ print_status() {
 	echo "ssl=$ssl"
 	echo "ssl_configured=$sslconf"
 	echo "tls=$tls"
+	echo "tls_error=$(cat "$TLS_ERROR_FILE" 2>/dev/null)"
 	echo "cert=$cert"
 	echo "version=$ver"
 }
@@ -369,6 +459,7 @@ start_service() {
 	if is_running; then
 		log "netdata started"
 		[ -n "$quiet" ] || echo "OK started"
+		enforce_tls >/dev/null 2>&1
 		return 0
 	fi
 	log "netdata failed to start"
@@ -485,6 +576,7 @@ restart_service() {
 	if is_running; then
 		log "netdata restarted"
 		[ -n "$quiet" ] || echo "OK restarted"
+		enforce_tls >/dev/null 2>&1
 		return 0
 	fi
 	echo "ERROR netdata did not restart"
