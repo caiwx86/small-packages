@@ -249,7 +249,9 @@ jobs:
         git_sparse_clone master "https://github.com/lunatickochiya/Matrix-Action-Openwrt" package/kochiya/brlaser package/kochiya/luci-app-banmac-ipt package/kochiya/luci-app-banmac-nft package/kochiya/luci-app-nvr package/kochiya/luci-app-openvpn-server package/kochiya/luci-app-openvpn-server-client
         git_sparse_clone main https://github.com/sbwml/openwrt_pkgs luci-app-socat
         ) &
-        git_sparse_clone openwrt-25.12 "https://github.com/immortalwrt/packages" net/frp net/keepalived
+        git_sparse_clone openwrt-25.12 "https://github.com/immortalwrt/packages" net/keepalived
+        git_sparse_clone openwrt-25.12 "https://github.com/immortalwrt/luci" applications/luci-app-xfrpc
+        git_sparse_clone master "https://github.com/openwrt/packages" net/xfrpc
 
     - name: Delete duplicated packages
       run: |
