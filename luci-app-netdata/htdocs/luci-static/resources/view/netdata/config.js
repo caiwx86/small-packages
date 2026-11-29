@@ -89,9 +89,22 @@ return view.extend({
 			uci.load('netdata'),
 			fetchStatus()
 		]).then(function(res) {
-			// TLS is opt-in (enable_ssl): never flip it on implicitly just
-			// because LuCI happens to be served over HTTPS.
-			return [ res[0], res[1] || {} ];
+			var st = res[1] || {};
+			var scheme = (window.location.protocol === 'https:') ? 'https' : 'http';
+			var want = (scheme === 'https' && st.tls === '1');
+
+			if (want === (st.ssl === '1'))
+				return [ res[0], st ];
+
+			// 跟随 LuCI 访问协议：https 页面开启 netdata 原生 TLS，
+			// http 页面关闭，仪表板才能以 http 内嵌。
+			return fs.exec(CTL, [ 'ensure', scheme ]).then(function(r) {
+				var extra = parseStatus(r.stdout);
+				Object.keys(extra).forEach(function(k) { st[k] = extra[k]; });
+				return [ res[0], st ];
+			}, function() {
+				return [ res[0], st ];
+			});
 		});
 	},
 
@@ -182,10 +195,7 @@ return view.extend({
 
 		o.description = _('Netdata 本身的访问控制仍然生效；如需从外网访问，请另行配置防火墙。');
 
-		o = s.option(form.Flag, 'enable_ssl', _('使用 HTTPS'));
-		o.default = '0';
-		o.rmempty = false;
-		o.description = _('勾选后复用 LuCI 证书为 Netdata 开启原生 TLS；不勾选则使用 HTTP（默认）。');
+
 
 		var feat = m.section(form.TypedSection, 'netdata', _('功能设置'));
 		feat.anonymous = true;
@@ -399,7 +409,7 @@ function updateTlsNote(el, st, view) {
 
 		children.push(
 			E('p', { 'style': 'margin:0 0 8px' },
-				_('当前页面使用 HTTPS，但 Netdata 尚未启用加密连接。启用时会自动复用 LuCI 证书并重启服务。')),
+				_('当前页面使用 HTTPS，Netdata 会自动复用 LuCI 证书开启原生 TLS 并重启服务。')),
 			E('button', {
 				'class': 'nd-btn primary',
 				'click': ui.createHandlerFn(view, 'enableHttps')

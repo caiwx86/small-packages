@@ -779,16 +779,39 @@ restart_service() {
 	return 1
 }
 
+# Disable native TLS and go back to plain HTTP (LuCI itself is served over
+# HTTP, so the embedded dashboard must speak HTTP too).
+disable_tls() {
+	[ "$(uci_get enable_ssl)" = "1" ] || [ -n "$(conf_get 'ssl certificate')" ] || return 0
+
+	uci_set enable_ssl 0
+	uci_commit
+	conf_set web 'ssl certificate' ''
+	conf_set web 'ssl key' ''
+	log "HTTPS disabled (plain HTTP mode)"
+
+	if [ "$(uci_get enabled)" = "1" ]; then
+		restart_service quiet >/dev/null 2>&1 || return 1
+	fi
+	return 0
+}
+
 ensure_setup() {
 	local scheme="$1"
 
-	if [ "$scheme" = "https" ] && setup_tls; then
-		# 点击“启用 HTTPS”时即使配置没变也要真的验证一次握手，
-		# 否则“已配置但没生效”的状态会一直保持。
-		if is_running; then
-			enforce_tls >/dev/null 2>&1
-		fi
-	fi
+	# Follow the scheme the user browses LuCI with: an HTTPS page enables
+	# native TLS (certificate reuse + handshake check), an HTTP page disables
+	# it so the dashboard can be embedded over plain HTTP.
+	case "$scheme" in
+		https)
+			if setup_tls && is_running; then
+				enforce_tls >/dev/null 2>&1
+			fi
+			;;
+		http)
+			disable_tls >/dev/null 2>&1
+			;;
+	esac
 
 	print_status
 	return 0

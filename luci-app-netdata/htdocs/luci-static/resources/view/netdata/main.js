@@ -89,9 +89,22 @@ return view.extend({
 			uci.load('netdata'),
 			fetchStatus()
 		]).then(function(res) {
-			// TLS is opt-in (enable_ssl): never flip it on implicitly just
-			// because LuCI happens to be served over HTTPS.
-			return [ res[0], res[1] || {} ];
+			var st = res[1] || {};
+			var scheme = (window.location.protocol === 'https:') ? 'https' : 'http';
+			var want = (scheme === 'https' && st.tls === '1');
+
+			if (want === (st.ssl === '1'))
+				return [ res[0], st ];
+
+			// 跟随 LuCI 访问协议：https 页面开启 netdata 原生 TLS，
+			// http 页面关闭，仪表板才能以 http 内嵌。
+			return fs.exec(CTL, [ 'ensure', scheme ]).then(function(r) {
+				var extra = parseStatus(r.stdout);
+				Object.keys(extra).forEach(function(k) { st[k] = extra[k]; });
+				return [ res[0], st ];
+			}, function() {
+				return [ res[0], st ];
+			});
 		});
 	},
 
