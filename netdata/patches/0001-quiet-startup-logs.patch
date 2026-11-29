@@ -1,0 +1,188 @@
+--- a/libnetdata/procfile/procfile.c
++++ b/libnetdata/procfile/procfile.c
+@@ -396,7 +396,7 @@
+ 
+     int fd = open(filename, procfile_open_flags, 0666);
+     if(unlikely(fd == -1)) {
+-        if(unlikely(!(flags & PROCFILE_FLAG_NO_ERROR_ON_FILE_IO))) error(PF_PREFIX ": Cannot open file '%s'", filename);
++        if(unlikely(!(flags & PROCFILE_FLAG_NO_ERROR_ON_FILE_IO))) debug(D_PROCFILE, PF_PREFIX ": Cannot open file '%s'", filename);
+         return NULL;
+     }
+ 
+--- a/libnetdata/socket/socket.c
++++ b/libnetdata/socket/socket.c
+@@ -1550,7 +1550,7 @@
+     }
+ 
+     if(unlikely(revents & POLLNVAL)) {
+-        error("POLLFD: LISTENER: processing POLLNVAL events for slot %zu fd %d (events = %d, revents = %d)", i, events, revents, fd);
++        debug(D_SYSTEM, "POLLFD: LISTENER: processing POLLNVAL events for slot %zu fd %d (events = %d, revents = %d)", i, events, revents, fd);
+         pf->events = 0;
+         poll_close_fd(pi);
+         return;
+--- a/daemon/main.c
++++ b/daemon/main.c
+@@ -1312,7 +1312,7 @@
+     // ------------------------------------------------------------------------
+     // Report ACLK build failure
+ #ifndef ENABLE_ACLK
+-    error("This agent doesn't have ACLK.");
++    debug(D_SYSTEM, "This agent doesn't have ACLK.");
+     char filename[FILENAME_MAX + 1];
+     snprintfz(filename, FILENAME_MAX, "%s/.aclk_report_sent", netdata_configured_varlib_dir);
+     if (netdata_anonymous_statistics_enabled > 0 && access(filename, F_OK)) { // -1 -> not initialized
+--- a/collectors/diskspace.plugin/plugin_diskspace.c
++++ b/collectors/diskspace.plugin/plugin_diskspace.c
+@@ -170,7 +170,7 @@
+             }
+             else {
+                 if((bs.st_mode & S_IFMT) != S_IFDIR) {
+-                    error("DISKSPACE: Mount point '%s' (disk '%s', filesystem '%s', root '%s') is not a directory."
++                    debug(D_SYSTEM, "DISKSPACE: Mount point '%s' (disk '%s', filesystem '%s', root '%s') is not a directory."
+                           , mi->mount_point
+                           , disk
+                           , mi->filesystem?mi->filesystem:""
+--- a/collectors/proc.plugin/proc_net_dev.c
++++ b/collectors/proc.plugin/proc_net_dev.c
+@@ -755,7 +755,7 @@
+             char buffer[STATE_LENGTH_MAX + 1];
+ 
+             if (read_file(d->filename_duplex, buffer, STATE_LENGTH_MAX)) {
+-                error("Cannot refresh interface %s duplex state by reading '%s'. I will stop updating it.", d->name, d->filename_duplex);
++                debug(D_SYSTEM, "Cannot refresh interface %s duplex state by reading '%s'. I will stop updating it.", d->name, d->filename_duplex);
+                 freez(d->filename_duplex);
+                 d->filename_duplex = NULL;
+             } else {
+@@ -773,7 +773,7 @@
+             char buffer[STATE_LENGTH_MAX + 1], *trimmed_buffer;
+ 
+             if (read_file(d->filename_operstate, buffer, STATE_LENGTH_MAX)) {
+-                error(
++                debug(D_SYSTEM,
+                     "Cannot refresh %s operstate by reading '%s'. Will not update its status anymore.",
+                     d->name, d->filename_operstate);
+                 freez(d->filename_operstate);
+@@ -786,7 +786,7 @@
+ 
+         if (d->do_carrier != CONFIG_BOOLEAN_NO && d->filename_carrier) {
+             if (read_single_number_file(d->filename_carrier, &d->carrier)) {
+-                error("Cannot refresh interface %s carrier state by reading '%s'. Stop updating it.", d->name, d->filename_carrier);
++                debug(D_SYSTEM, "Cannot refresh interface %s carrier state by reading '%s'. Stop updating it.", d->name, d->filename_carrier);
+                 freez(d->filename_carrier);
+                 d->filename_carrier = NULL;
+             }
+@@ -867,7 +867,7 @@
+ 
+                 if(d->filename_speed && d->chart_var_speed) {
+                     if(read_single_number_file(d->filename_speed, (unsigned long long *) &d->speed)) {
+-                        error("Cannot refresh interface %s speed by reading '%s'. Will not update its speed anymore.", d->name, d->filename_speed);
++                        debug(D_SYSTEM, "Cannot refresh interface %s speed by reading '%s'. Will not update its speed anymore.", d->name, d->filename_speed);
+                         freez(d->filename_speed);
+                         d->filename_speed = NULL;
+                     }
+--- a/collectors/proc.plugin/sys_devices_system_edac_mc.c
++++ b/collectors/proc.plugin/sys_devices_system_edac_mc.c
+@@ -30,7 +30,7 @@
+ 
+     DIR *dir = opendir(dirname);
+     if(unlikely(!dir)) {
+-        error("Cannot read ECC memory errors directory '%s'", dirname);
++        debug(D_SYSTEM, "Cannot read ECC memory errors directory '%s'", dirname);
+         return;
+     }
+ 
+--- a/collectors/proc.plugin/sys_devices_system_node.c
++++ b/collectors/proc.plugin/sys_devices_system_node.c
+@@ -19,7 +19,7 @@
+ 
+     DIR *dir = opendir(dirname);
+     if(!dir) {
+-        error("Cannot read NUMA node directory '%s'", dirname);
++        debug(D_SYSTEM, "Cannot read NUMA node directory '%s'", dirname);
+         return 0;
+     }
+ 
+--- a/collectors/proc.plugin/proc_spl_kstat_zfs.c
++++ b/collectors/proc.plugin/proc_spl_kstat_zfs.c
+@@ -138,7 +138,7 @@
+     if(likely(!do_zfs_stats)) {
+         DIR *dir = opendir(dirname);
+         if(unlikely(!dir)) {
+-            error("Cannot read directory '%s'", dirname);
++            debug(D_SYSTEM, "Cannot read directory '%s'", dirname);
+             return 1;
+         }
+ 
+@@ -321,7 +321,7 @@
+     if (likely(do_zfs_pool_state)) {
+         DIR *dir = opendir(dirname);
+         if (unlikely(!dir)) {
+-            error("Cannot read directory '%s'", dirname);
++            debug(D_SYSTEM, "Cannot read directory '%s'", dirname);
+             return 1;
+         }
+ 
+--- a/collectors/proc.plugin/sys_class_power_supply.c
++++ b/collectors/proc.plugin/sys_class_power_supply.c
+@@ -133,7 +133,7 @@
+ 
+     DIR *dir = opendir(dirname);
+     if(unlikely(!dir)) {
+-        error("Cannot read directory '%s'", dirname);
++        debug(D_SYSTEM, "Cannot read directory '%s'", dirname);
+         return 1;
+     }
+ 
+--- a/daemon/daemon.c
++++ b/daemon/daemon.c
+@@ -305,7 +305,7 @@
+ static void sched_getscheduler_report(void) {
+     int sched = sched_getscheduler(0);
+     if(sched == -1) {
+-        error("Cannot get my current process scheduling policy.");
++        debug(D_SYSTEM, "Cannot get my current process scheduling policy.");
+         return;
+     }
+     else {
+@@ -403,7 +403,7 @@
+         errno = 0;
+         i = sched_setscheduler(0, policy, &param);
+         if(i != 0) {
+-            error("Cannot adjust netdata scheduling policy to %s (%d), with priority %d. Falling back to nice.", name, policy, priority);
++            debug(D_SYSTEM, "Cannot adjust netdata scheduling policy to %s (%d), with priority %d. Falling back to nice.", name, policy, priority);
+         }
+         else {
+             info("Adjusted netdata scheduling policy to %s (%d), with priority %d.", name, policy, priority);
+--- a/libnetdata/libnetdata.c
++++ b/libnetdata/libnetdata.c
+@@ -1001,7 +1001,7 @@
+         }
+ 
+         if (madvise(mem, size, MADV_MERGEABLE) != 0 && log_madvise_3) {
+-            error("Cannot advise the kernel about the memory usage (MADV_MERGEABLE) of file '%s'.", filename);
++            debug(D_SYSTEM, "Cannot advise the kernel about the memory usage (MADV_MERGEABLE) of file '%s'.", filename);
+             log_madvise_3--;
+         }
+     }
+--- a/collectors/proc.plugin/proc_pressure.c
++++ b/collectors/proc.plugin/proc_pressure.c
+@@ -88,7 +88,7 @@
+ 
+             ff = procfile_open(filename, " =", PROCFILE_FLAG_DEFAULT);
+             if (unlikely(!ff)) {
+-                error("Cannot read pressure information from %s.", filename);
++                debug(D_SYSTEM, "Cannot read pressure information from %s.", filename);
+                 fail_count++;
+                 continue;
+             }
+--- a/collectors/plugins.d/plugins_d.c
++++ b/collectors/plugins.d/plugins_d.c
+@@ -246,7 +246,7 @@
+ 
+         info("connected to '%s' running on pid %d", cd->fullfilename, cd->pid);
+         count = pluginsd_process(localhost, cd, fp, 0);
+-        error("'%s' (pid %d) disconnected after %zu successful data collections (ENDs).", cd->fullfilename, cd->pid, count);
++        debug(D_PLUGINSD, "'%s' (pid %d) disconnected after %zu successful data collections (ENDs).", cd->fullfilename, cd->pid, count);
+         killpid(cd->pid);
+ 
+         int worker_ret_code = mypclose(fp, cd->pid);
