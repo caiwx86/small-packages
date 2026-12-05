@@ -165,7 +165,7 @@ jobs:
         #      honk luci-app-honk
         git_sparse_clone main https://github.com/djylb/nps-openwrt \
               npc luci-app-npc
-        git_sparse_clone main https://github.com/smallprogram/openwrt-ghfu \
+        git_sparse_clone main https://github.com/caiwx86/openwrt-ghfu \
               luci-app-ghfu
         git_clone https://github.com/svenshi/luci-app-oxidns
         git_clone https://github.com/caiwx86/openwrt-oxidns oxidns
