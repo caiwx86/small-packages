@@ -67,6 +67,12 @@ end
 
 local DEFAULT_VALID_EXTS = ".img .img.gz .bin .tar .itb .trx .chk .dlf .ari"
 
+local DEFAULT_FETCH_TIMEOUT = 15
+local DEFAULT_CACHE_TTL = 120
+local CACHE_FILE = "/tmp/ghfu-release-cache.json"
+local CACHE_VERSION = 2
+local UA_HEADER = "User-Agent: luci-app-ghfu"
+
 local function migrate_legacy_filter_cfg()
     if not uci:get(CFG, SEC) then
         return
@@ -82,6 +88,16 @@ local function migrate_legacy_filter_cfg()
     local valid_extensions = uci:get(CFG, SEC, "valid_extensions")
     if not valid_extensions or trim(valid_extensions) == "" then
         uci:set(CFG, SEC, "valid_extensions", DEFAULT_VALID_EXTS)
+        changed = true
+    end
+
+    if uci:get(CFG, SEC, "cache_ttl") == nil then
+        uci:set(CFG, SEC, "cache_ttl", tostring(DEFAULT_CACHE_TTL))
+        changed = true
+    end
+
+    if uci:get(CFG, SEC, "github_token") == nil then
+        uci:set(CFG, SEC, "github_token", "")
         changed = true
     end
 
@@ -111,51 +127,96 @@ local function get_cfg()
     migrate_legacy_filter_cfg()
     return {
         github_repo = uci:get(CFG, SEC, "github_repo") or "smallprogram/OpenWrtAction",
+        github_token = uci:get(CFG, SEC, "github_token") or "",
         selected_release = uci:get(CFG, SEC, "selected_release") or "",
         keep_config = uci:get(CFG, SEC, "keep_config") or "1",
-        fetch_timeout = uci:get(CFG, SEC, "fetch_timeout") or "15",
+        fetch_timeout = uci:get(CFG, SEC, "fetch_timeout") or tostring(DEFAULT_FETCH_TIMEOUT),
+        cache_ttl = uci:get(CFG, SEC, "cache_ttl") or tostring(DEFAULT_CACHE_TTL),
         filter_ext_enabled = uci:get(CFG, SEC, "filter_ext_enabled") or "1",
         valid_extensions = uci:get(CFG, SEC, "valid_extensions") or DEFAULT_VALID_EXTS
     }
 end
 
-local function set_cfg(repo, selected_release, keep_config, fetch_timeout, filter_ext_enabled, valid_extensions)
+-- Config as it may be sent to the browser: the GitHub token never leaves the device.
+local function public_cfg()
+    local cfg = get_cfg()
+    local token = trim(cfg.github_token or "")
+    cfg.github_token = nil
+    cfg.github_token_set = (token ~= "")
+    if token == "" then
+        cfg.github_token_hint = ""
+    elseif #token > 8 then
+        cfg.github_token_hint = token:sub(1, 4) .. "..." .. token:sub(-4)
+    else
+        cfg.github_token_hint = "***"
+    end
+    return cfg
+end
+
+-- Write only when a value actually changes: avoid rewriting flash on every poll.
+local function set_cfg(opts)
+    opts = opts or {}
+
     if not uci:get(CFG, SEC) then
         uci:section(CFG, "ghfu", SEC, {})
     end
 
-    if repo and repo ~= "" then
-        uci:set(CFG, SEC, "github_repo", repo)
-    end
-
-    if selected_release ~= nil then
-        uci:set(CFG, SEC, "selected_release", selected_release)
-    end
-
-    if keep_config ~= nil then
-        uci:set(CFG, SEC, "keep_config", keep_config)
-    end
-
-    if fetch_timeout ~= nil then
-        local t = tonumber(fetch_timeout)
-        if t and t >= 5 and t <= 300 then
-            uci:set(CFG, SEC, "fetch_timeout", tostring(math.floor(t)))
+    local changed = false
+    local function put(key, value)
+        if value == nil then
+            return
+        end
+        value = tostring(value)
+        if tostring(uci:get(CFG, SEC, key) or "") ~= value then
+            uci:set(CFG, SEC, key, value)
+            changed = true
         end
     end
 
-    if filter_ext_enabled ~= nil then
-        uci:set(CFG, SEC, "filter_ext_enabled", to_bool(filter_ext_enabled) and "1" or "0")
+    if opts.repo ~= nil and opts.repo ~= "" then
+        put("github_repo", opts.repo)
     end
 
-    if valid_extensions ~= nil then
-        local v = trim(valid_extensions)
+    if opts.github_token ~= nil and opts.github_token ~= "__UNCHANGED__" then
+        put("github_token", trim(opts.github_token))
+    end
+
+    if opts.selected_release ~= nil then
+        put("selected_release", opts.selected_release)
+    end
+
+    if opts.keep_config ~= nil then
+        put("keep_config", opts.keep_config)
+    end
+
+    if opts.fetch_timeout ~= nil then
+        local t = tonumber(opts.fetch_timeout)
+        if t and t >= 5 and t <= 300 then
+            put("fetch_timeout", tostring(math.floor(t)))
+        end
+    end
+
+    if opts.cache_ttl ~= nil then
+        local t = tonumber(opts.cache_ttl)
+        if t and t >= 0 and t <= 3600 then
+            put("cache_ttl", tostring(math.floor(t)))
+        end
+    end
+
+    if opts.filter_ext_enabled ~= nil then
+        put("filter_ext_enabled", to_bool(opts.filter_ext_enabled) and "1" or "0")
+    end
+
+    if opts.valid_extensions ~= nil then
+        local v = trim(opts.valid_extensions)
         v = v:gsub("[\r\n]+", " "):gsub("%s+", " ")
-        uci:set(CFG, SEC, "valid_extensions", v)
+        put("valid_extensions", v)
     end
 
-    uci:commit(CFG)
+    if changed then
+        uci:commit(CFG)
+    end
 end
-
 local function get_install_epoch()
     -- Prefer dedicated flash timestamp written by uci-defaults on every post-flash boot
     local f = io.open("/etc/ghfu_flash_epoch", "r")
@@ -293,6 +354,23 @@ local function get_app_version()
     return ""
 end
 
+-- ---------------------------------------------------------------------------
+-- GitHub release fetching
+--
+-- The unauthenticated GitHub REST API only allows 60 requests per hour per IP
+-- address. Firmware listing must therefore not depend on a fresh API call:
+--
+--   * successful responses are cached (TTL), so opening the page repeatedly
+--     does not consume quota;
+--   * conditional requests are used (If-None-Match), because a "304 Not
+--     Modified" answer does NOT count against the rate limit;
+--   * when the API is rate limited or unreachable, the public GitHub web
+--     endpoints (releases.atom + expanded_assets) are used, which are not
+--     rate limited and carry the same asset names, sizes and digests;
+--   * HTTP errors are classified so the UI reports the real cause instead of
+--     the generic "please check your network connection".
+-- ---------------------------------------------------------------------------
+
 local function parse_assets(raw_assets)
     local assets = {}
     if not raw_assets or type(raw_assets) ~= "table" then
@@ -340,12 +418,314 @@ local function release_from_obj(obj)
     }
 end
 
-local fetch_github_json
+local function shq(s)
+    return util.shellquote(tostring(s))
+end
 
-local function fetch_previous_release_with_assets(repo, timeout, accept_header, exclude_tag)
+local function read_file(path)
+    local f = io.open(path, "rb")
+    if not f then
+        return nil
+    end
+    local data = f:read("*a")
+    f:close()
+    return data
+end
+
+local function write_file_atomic(path, data)
+    if not data then
+        return false
+    end
+    local tmp = path .. ".tmp"
+    local ok, err = pcall(function()
+        return fs.writefile(tmp, data)
+    end)
+    if not ok then
+        return false
+    end
+    local written = fs.readfile(tmp)
+    if not written then
+        return false
+    end
+    return (os.rename(tmp, path) and true) or false
+end
+
+local function html_unescape(s)
+    s = tostring(s or "")
+    s = s:gsub("&#(%d+);", function(n)
+        local v = tonumber(n)
+        if v and v > 31 and v < 256 then
+            return string.char(v)
+        end
+        return ""
+    end)
+    s = s:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&apos;", "'")
+    s = s:gsub("&amp;", "&")
+    return s
+end
+
+local function url_encode_segment(s)
+    return (tostring(s or ""):gsub("[^%w%._%-]", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+
+local function url_decode(s)
+    return (tostring(s or ""):gsub("%%(%x%x)", function(h)
+        return string.char(tonumber(h, 16))
+    end))
+end
+
+local function parse_size_text(txt)
+    if not txt then
+        return 0
+    end
+    local num, unit = txt:match("([%d%.]+)%s*([KMGTP]?)i?B")
+    if not num then
+        return 0
+    end
+    local n = tonumber(num)
+    if not n then
+        return 0
+    end
+    local mult = { [""] = 1, K = 1024, M = 1048576, G = 1073741824, T = 1099511627776 }
+    return math.floor(n * (mult[unit] or 1))
+end
+
+local function parse_http_meta(meta)
+    meta = tostring(meta or "")
+    local headers = {}
+    local status = 0
+    local errs = {}
+
+    for line in meta:gmatch("[^\r\n]+") do
+        local k, v = line:match("^%s*([%w%-]+):%s*(.-)%s*$")
+        if k then
+            headers[k:lower()] = v
+        end
+        local code = line:match("HTTP/%d%.%d%s+(%d%d%d)")
+        if code then
+            status = tonumber(code) or status
+        end
+        local low = line:lower()
+        if low:find("error%s%d%d%d") or low:find("unable to ") or low:find("failed: ")
+            or low:find("connection refused") or low:find("timed out") then
+            errs[#errs + 1] = trim(line)
+        end
+    end
+
+    return {
+        status = status,
+        headers = headers,
+        rc = tonumber(meta:match("__RC__(%d+)")) or 1,
+        err = table.concat(errs, " | ")
+    }
+end
+
+-- Plain HTTP GET through GNU wget with full status/header capture.
+local function http_get(url, timeout, extra_headers, opts)
+    opts = opts or {}
+
+    local t = math.floor(tonumber(timeout) or DEFAULT_FETCH_TIMEOUT)
+    if t < 5 then t = 5 end
+    if t > 300 then t = 300 end
+
+    local args = { "wget", "-T", tostring(t), "-S", "-nv" }
+    if opts.spider then
+        args[#args + 1] = "--spider"
+    else
+        args[#args + 1] = "-O"
+        args[#args + 1] = '"$d/body"'
+    end
+
+    for _, h in ipairs(extra_headers or {}) do
+        args[#args + 1] = "--header=" .. shq(h)
+    end
+    args[#args + 1] = shq(url)
+
+    local script = table.concat({
+        'd=$(mktemp -d /tmp/ghfu_http.XXXXXX 2>/dev/null || { d=/tmp/ghfu_http.$$.$(date +%s); mkdir -p "$d"; })',
+        table.concat(args, " ") .. ' 2>"$d/meta"',
+        'echo "__RC__$?" >> "$d/meta"',
+        'echo "$d"'
+    }, "\n")
+
+    local dir = trim(sys.exec("sh -c " .. shq(script)))
+    if dir == "" or not dir:match("^/tmp/ghfu_http") then
+        return { status = 0, headers = {}, rc = 1, err = "unable to run wget", body = "" }
+    end
+
+    local res = parse_http_meta(read_file(dir .. "/meta"))
+    res.body = read_file(dir .. "/body") or ""
+    sys.call("rm -rf " .. shq(dir))
+    return res
+end
+
+local function http_problem(res)
+    local status = tonumber(res and res.status) or 0
+    if status == 200 or status == 304 then
+        return nil
+    end
+
+    local h = (res and res.headers) or {}
+
+    if status == 0 then
+        local low = tostring((res or {}).err or ""):lower()
+        if low:find("resolve") or low:find("name or service") or low:find("bad address") then
+            return "dns"
+        elseif low:find("certificate") or low:find("ssl") or low:find("tls") or low:find("pkix") then
+            return "tls"
+        elseif low:find("timed out") or low:find("timeout") then
+            return "timeout"
+        elseif low:find("refused") then
+            return "refused"
+        elseif low:find("no route") or low:find("unreachable") then
+            return "unreachable"
+        end
+        return "network"
+    end
+
+    if status == 403 or status == 429 then
+        local remaining = tonumber(h["x-ratelimit-remaining"] or "")
+        local body_low = tostring((res or {}).body or ""):lower()
+        if status == 429 or (remaining and remaining <= 0) or body_low:find("rate limit") then
+            return "rate_limit"
+        end
+        return "forbidden"
+    end
+
+    if status == 401 then
+        return "unauthorized"
+    end
+    if status == 404 then
+        return "not_found"
+    end
+    if status >= 500 then
+        return "server_error"
+    end
+    return "http_error"
+end
+
+local function problem_message(problem, res)
+    res = res or {}
+    local h = res.headers or {}
+
+    if problem == "rate_limit" then
+        local reset = tonumber(h["x-ratelimit-reset"] or "")
+        local when_txt = ""
+        if reset and reset > 0 then
+            when_txt = " (" .. epoch_to_local_string(reset) .. ")"
+        end
+        return tr("GitHub API rate limit reached") .. when_txt .. tr(", the free limit is 60 requests per hour per IP. Fill in a GitHub token or wait for the limit to reset.")
+    elseif problem == "not_found" then
+        return tr("GitHub repository not found or is private")
+    elseif problem == "dns" then
+        return tr("DNS resolution failed, the device cannot resolve github.com")
+    elseif problem == "tls" then
+        return tr("HTTPS certificate verification failed, please check system time and ca-bundle")
+    elseif problem == "timeout" then
+        return tr("Connection to GitHub timed out")
+    elseif problem == "refused" then
+        return tr("Connection to GitHub was refused")
+    elseif problem == "unreachable" then
+        return tr("Network is unreachable")
+    elseif problem == "unauthorized" then
+        return tr("GitHub token is invalid or expired")
+    elseif problem == "forbidden" then
+        return tr("GitHub refused the request (HTTP 403)")
+    elseif problem == "server_error" then
+        return tr("GitHub server error, please retry later")
+    elseif problem == "parse" then
+        return tr("Failed to parse GitHub API response")
+    elseif problem == "no_release" then
+        return tr("No downloadable firmware was found in this repository")
+    end
+
+    return tr("Unable to fetch GitHub Release, please check your network connection")
+end
+
+local function load_release_cache()
+    local raw = read_file(CACHE_FILE)
+    if not raw or raw == "" then
+        return nil
+    end
+    local obj = jsonc.parse(raw)
+    if type(obj) ~= "table" or tonumber(obj.version) ~= CACHE_VERSION then
+        return nil
+    end
+    return obj
+end
+
+local function save_release_cache(entry)
+    if type(entry) ~= "table" then
+        return
+    end
+    entry.version = CACHE_VERSION
+    entry.saved_at = os.time()
+    local ok, encoded = pcall(jsonc.stringify, entry)
+    if ok and encoded then
+        write_file_atomic(CACHE_FILE, encoded)
+    end
+end
+
+local function parse_atom_entries(xml)
+    local entries = {}
+    if not xml then
+        return entries
+    end
+    for body in xml:gmatch("<entry>(.-)</entry>") do
+        local href = body:match('href="([^"]-releases/tag/[^"]-)"')
+        if href then
+            local tag = href:match("/releases/tag/([^/%?#]+)")
+            if tag then
+                entries[#entries + 1] = {
+                    tag = url_decode(tag),
+                    title = html_unescape(trim(body:match("<title>(.-)</title>") or tag)),
+                    published_at = trim(body:match("<updated>(.-)</updated>") or "")
+                }
+            end
+        end
+    end
+    return entries
+end
+
+-- Parse the same asset list served by github.com's own release page.
+-- Not rate limited, and carries name / size / sha256 / download path.
+local function parse_expanded_assets(html)
+    local assets = {}
+    if not html then
+        return assets
+    end
+
+    for block in html:gmatch("<li%s[^>]-Box%-row[^>]->(.-)</li>") do
+        local href = block:match('href="(/[^"]-releases/download/[^"]-)"')
+        local name = block:match('class="text%-bold">%s*([^<]-)%s*</span>')
+        if href and name and name ~= "" then
+            local sha = block:match("sha256:(%x+)") or ""
+            if #sha ~= 64 then
+                sha = ""
+            end
+            assets[#assets + 1] = {
+                name = html_unescape(name),
+                url = "https://github.com" .. href,
+                size = parse_size_text(block:match(">%s*([%d%.]+%s*[KMGTP]?i?B)%s*</span>")),
+                sha256 = sha
+            }
+        end
+    end
+
+    return assets
+end
+
+local function fetch_previous_release_with_assets(repo, timeout, headers, exclude_tag)
     local releases_url = "https://api.github.com/repos/" .. repo .. "/releases?per_page=10"
-    local rel_obj = fetch_github_json(releases_url, timeout, accept_header)
-    if not rel_obj or type(rel_obj) ~= "table" then
+    local res = http_get(releases_url, timeout, headers)
+    if http_problem(res) then
+        return nil
+    end
+
+    local rel_obj = jsonc.parse(res.body or "")
+    if type(rel_obj) ~= "table" then
         return nil
     end
 
@@ -373,66 +753,204 @@ local function fetch_previous_release_with_assets(repo, timeout, accept_header, 
     return nil
 end
 
-fetch_github_json = function(url, timeout, accept_header)
-    local cmd = "wget -T " .. tostring(timeout) .. " --header=" .. util.shellquote(accept_header) .. " -qO- " .. util.shellquote(url) .. " 2>/dev/null"
-    local raw = sys.exec(cmd)
+-- Zero-quota channel: reads the public release web pages instead of the API.
+-- Costs two requests, neither of which consumes GitHub API quota.
+local function fetch_release_from_web(repo, timeout)
+    local headers = { UA_HEADER, "Accept: application/atom+xml,text/html,*/*" }
 
-    -- Fallback for wget variants without custom-header support.
-    if not raw or raw == "" then
-        local fallback = "wget -T " .. tostring(timeout) .. " -qO- " .. util.shellquote(url) .. " 2>/dev/null"
-        raw = sys.exec(fallback)
+    -- (a) Release feed: newest tag, publish time and release name in one request.
+    --     It is much faster and more reliable than /releases/latest.
+    local tag, published_at, release_name = nil, "", nil
+    local atom = http_get("https://github.com/" .. repo .. "/releases.atom", timeout, headers)
+    if atom.status == 404 then
+        -- The web channel can prove a repository does not exist even while the
+        -- API is rate limited, so report the real cause instead of a quota error.
+        return nil, "not_found"
+    end
+    if atom.status == 200 and atom.body and atom.body ~= "" then
+        local entries = parse_atom_entries(atom.body)
+        if #entries > 0 then
+            tag = entries[1].tag
+            published_at = entries[1].published_at or ""
+            release_name = entries[1].title
+        end
     end
 
-    if not raw or raw == "" then
-        return nil, tr("Failed to fetch GitHub release data")
+    -- (b) Feed unusable: /releases/latest answers with a 302 pointing at the tag.
+    if not tag or tag == "" then
+        local redir = http_get("https://github.com/" .. repo .. "/releases/latest", timeout, headers, { spider = true })
+        local location = (redir.headers or {})["location"]
+        if location then
+            tag = location:match("/releases/tag/([^/%?#]+)")
+            if tag then
+                tag = url_decode(tag)
+            end
+        end
     end
 
-    local obj = jsonc.parse(raw)
-    if not obj then
-        return nil, tr("Failed to parse GitHub API response")
+    if not tag or tag == "" then
+        return nil, "no_release"
     end
 
-    return obj
+    -- (c) Asset list: the endpoint github.com's own release page loads.
+    local page = http_get("https://github.com/" .. repo .. "/releases/expanded_assets/" .. url_encode_segment(tag), timeout, headers)
+    local problem = http_problem(page)
+    if problem then
+        return nil, problem
+    end
+
+    local assets = parse_expanded_assets(page.body)
+    if #assets == 0 then
+        return nil, "no_release"
+    end
+
+    return {
+        tag_name = tag,
+        release_name = release_name or tag,
+        published_at = published_at,
+        html_url = "https://github.com/" .. repo .. "/releases/tag/" .. url_encode_segment(tag),
+        assets = assets
+    }
 end
 
-local function fetch_latest_release(repo, timeout)
-    local t = math.floor(tonumber(timeout) or 15)
-    if t < 5 then t = 5 end
-    if t > 300 then t = 300 end
-    local accept = "Accept: application/vnd.github.full+json"
-    local latest_url = "https://api.github.com/repos/" .. repo .. "/releases/latest"
-    local obj, err = fetch_github_json(latest_url, t, accept)
-    if not obj then
-        return nil, err
+local WEB_FALLBACK_PROBLEMS = {
+    rate_limit = true,
+    forbidden = true,
+    server_error = true,
+    http_error = true,
+    network = true,
+    timeout = true
+}
+
+local function fetch_latest_release(repo, timeout, token, cache_ttl, force)
+    token = trim(token or "")
+    local ttl = tonumber(cache_ttl)
+    if not ttl then ttl = DEFAULT_CACHE_TTL end
+    if ttl < 0 then ttl = 0 end
+    if ttl > 3600 then ttl = 3600 end
+
+    local now = os.time()
+    local cache = load_release_cache()
+    local cache_valid = cache ~= nil and type(cache.payload) == "table" and cache.repo == repo
+    local cache_age = 0
+    if cache_valid then
+        cache_age = now - (tonumber(cache.fetched_at) or 0)
+        if cache_age < 0 then
+            cache_age = 0
+        end
     end
 
-    if obj.message and not obj.tag_name then
-        return nil, tr("GitHub API error: ") .. tostring(obj.message)
+    -- 1) Fresh cache: no network access at all (unless the user forced a refresh).
+    if not force and cache_valid and ttl > 0 and cache_age < ttl then
+        return cache.payload, nil, {
+            source = tostring(cache.source or "api"),
+            cache_hit = true,
+            cache_age = cache_age
+        }
     end
 
-    local latest = release_from_obj(obj)
-    local info = {
-        fallback_used = false,
-        partial_assets = false
+    -- 2) Ask the API, conditionally when an ETag is known.
+    local api_headers = { "Accept: application/vnd.github.full+json", UA_HEADER }
+    if token ~= "" then
+        api_headers[#api_headers + 1] = "Authorization: token " .. token
+    end
+    local etag = cache_valid and cache.etag or nil
+    if etag and etag ~= "" and #etag < 200 and not etag:find("[\r\n]") then
+        api_headers[#api_headers + 1] = "If-None-Match: " .. etag
+    end
+
+    local res = http_get("https://api.github.com/repos/" .. repo .. "/releases/latest", timeout, api_headers)
+    local problem = http_problem(res)
+
+    if not problem then
+        if res.status == 304 then
+            if cache_valid then
+                cache.fetched_at = now
+                save_release_cache(cache)
+                return cache.payload, nil, {
+                    source = tostring(cache.source or "api"),
+                    cache_hit = true,
+                    not_modified = true,
+                    cache_age = 0
+                }
+            end
+            problem = "parse"
+        else
+            local obj = jsonc.parse(res.body or "")
+            if type(obj) ~= "table" then
+                problem = "parse"
+            elseif obj.message and not obj.tag_name then
+                return nil, tostring(obj.message), { problem = "api", problem_msg = tostring(obj.message) }
+            else
+                local latest = release_from_obj(obj)
+                local info = { source = "api", cache_hit = false }
+
+                if #latest.assets == 0 then
+                    -- Assets may still be uploading right after a build; look back.
+                    local fallback = fetch_previous_release_with_assets(repo, timeout, api_headers, latest.tag_name)
+                    if fallback then
+                        latest = fallback
+                        info.fallback_used = true
+                    end
+                end
+
+                save_release_cache({
+                    repo = repo,
+                    fetched_at = now,
+                    etag = (res.headers or {})["etag"],
+                    source = "api",
+                    payload = latest
+                })
+
+                return latest, nil, info
+            end
+        end
+    end
+
+    local rate_reset = tonumber((res.headers or {})["x-ratelimit-reset"] or "") or 0
+    local degraded_info = {
+        degraded = true,
+        problem = problem,
+        problem_msg = problem_message(problem, res),
+        rate_limit_reset = rate_reset
     }
 
-    if #latest.assets > 0 then
-        local prev = fetch_previous_release_with_assets(repo, t, accept, latest.tag_name)
-        if prev and #prev.assets > #latest.assets then
-            info.partial_assets = true
+    -- 3) API unusable: fall back to the public web channel (no quota at all).
+    if WEB_FALLBACK_PROBLEMS[problem] then
+        local fb_timeout = math.min(tonumber(timeout) or DEFAULT_FETCH_TIMEOUT, 10)
+        local fallback, fb_problem = fetch_release_from_web(repo, fb_timeout)
+        if fallback then
+            save_release_cache({
+                repo = repo,
+                fetched_at = now,
+                etag = nil,
+                source = "web",
+                payload = fallback
+            })
+            degraded_info.source = "web"
+            degraded_info.fallback_error = nil
+            return fallback, nil, degraded_info
         end
-        return latest, nil, info
+        degraded_info.fallback_error = fb_problem
+        -- Only the rate-limited API is unable to say whether the repository
+        -- exists; for any other API error keep the more precise cause.
+        if fb_problem == "not_found" and problem == "rate_limit" then
+            degraded_info.problem = "not_found"
+            degraded_info.problem_msg = problem_message("not_found", res)
+        end
     end
 
-    -- Latest release exists but assets are not ready yet (e.g. CI still uploading).
-    -- Fallback to the previous release that already has assets.
-    local fallback = fetch_previous_release_with_assets(repo, t, accept, latest.tag_name)
-    if fallback then
-        info.fallback_used = true
-        return fallback, nil, info
+    -- 4) Last resort: keep the page usable with the previous good answer.
+    if cache_valid then
+        degraded_info.source = tostring(cache.source or "api")
+        degraded_info.cache_hit = true
+        degraded_info.stale = true
+        degraded_info.cache_age = cache_age
+        return cache.payload, nil, degraded_info
     end
 
-    return latest, nil, info
+    degraded_info.degraded = false
+    return nil, degraded_info.problem_msg, degraded_info
 end
 
 function index()
@@ -457,15 +975,13 @@ function action_index()
 end
 
 function action_local_status()
-    local cfg = get_cfg()
-    local app_version = get_app_version()
     local install_epoch = get_install_epoch()
     local install_local = epoch_to_local_string(install_epoch)
 
     json_resp({
         ok = true,
-        app_version = app_version,
-        config = cfg,
+        app_version = get_app_version(),
+        config = public_cfg(),
         install_epoch = install_epoch,
         install_time = install_local,
         tz_offset_min = get_tz_offset_minutes()
@@ -481,19 +997,22 @@ function action_status()
     local timeout_raw = trim(http.formvalue("fetch_timeout") or "")
     local fetch_timeout = tonumber(timeout_raw)
     if not fetch_timeout or fetch_timeout < 5 or fetch_timeout > 300 then
-        fetch_timeout = tonumber(cfg.fetch_timeout) or 15
+        fetch_timeout = tonumber(cfg.fetch_timeout) or DEFAULT_FETCH_TIMEOUT
     end
     fetch_timeout = math.floor(fetch_timeout)
 
-    -- Persist timeout setting
-    set_cfg(nil, nil, nil, tostring(fetch_timeout))
+    -- Persist the timeout only when it really changed, so that polling the page
+    -- does not rewrite flash on every request.
+    if tostring(fetch_timeout) ~= tostring(cfg.fetch_timeout or "") then
+        set_cfg({ fetch_timeout = tostring(fetch_timeout) })
+    end
 
     if repo_input == "" then
         json_resp({
             ok = false,
             msg = tr("GitHub repository cannot be empty"),
             app_version = app_version,
-            config = cfg
+            config = public_cfg()
         })
         return
     end
@@ -501,20 +1020,37 @@ function action_status()
     local install_epoch = get_install_epoch()
     local install_iso = epoch_to_iso_utc(install_epoch)
     local install_local = epoch_to_local_string(install_epoch)
+    local force = to_bool(http.formvalue("force"))
 
-    local latest, err, rel_info = fetch_latest_release(repo_input, fetch_timeout)
+    local latest, err, rel_info = fetch_latest_release(repo_input, fetch_timeout, cfg.github_token, cfg.cache_ttl, force)
+    rel_info = rel_info or {}
+
+    local rate_reset = tonumber(rel_info.rate_limit_reset) or 0
+
+    local payload = {
+        app_version = app_version,
+        repo = repo_input,
+        install_epoch = install_epoch,
+        install_time = install_local,
+        tz_offset_min = get_tz_offset_minutes(),
+        fetch_timeout = fetch_timeout,
+        config = public_cfg(),
+        source = rel_info.source or "",
+        cache_hit = rel_info.cache_hit and true or false,
+        cache_age = rel_info.cache_age or 0,
+        degraded = rel_info.degraded and true or false,
+        stale = rel_info.stale and true or false,
+        fallback_used = rel_info.fallback_used and true or false,
+        problem = rel_info.problem or "",
+        problem_msg = rel_info.problem_msg or "",
+        rate_limit_reset = rate_reset,
+        rate_limit_reset_local = (rate_reset > 0) and epoch_to_local_string(rate_reset) or ""
+    }
+
     if not latest then
-        local timed_out = (err == tr("Failed to fetch GitHub release data"))
-        json_resp({
-            ok = false,
-            msg = timed_out and tr("Unable to fetch GitHub Release, please check your network connection") or err,
-            app_version = app_version,
-            config = cfg,
-            install_epoch = install_epoch,
-            install_time = install_local,
-            tz_offset_min = get_tz_offset_minutes(),
-            fetch_timeout = fetch_timeout
-        })
+        payload.ok = false
+        payload.msg = err or problem_message(nil, nil)
+        json_resp(payload)
         return
     end
 
@@ -532,21 +1068,19 @@ function action_status()
         msg = tr("No firmware newer than current system was found")
     end
 
-    json_resp({
-        ok = true,
-        msg = msg,
-        app_version = app_version,
-        has_new = has_new,
-        fallback_used = rel_info and rel_info.fallback_used or false,
-        partial_assets = rel_info and rel_info.partial_assets or false,
-        repo = repo_input,
-        install_epoch = install_epoch,
-        install_time = install_local,
-        tz_offset_min = get_tz_offset_minutes(),
-        fetch_timeout = fetch_timeout,
-        config = cfg,
-        latest = latest
-    })
+    if rel_info.degraded then
+        if rel_info.source == "web" then
+            msg = msg .. " - " .. tr("GitHub API is rate limited, release list loaded through the fallback channel")
+        elseif rel_info.stale then
+            msg = msg .. " - " .. tr("Network unavailable, showing the last successfully fetched release")
+        end
+    end
+
+    payload.ok = true
+    payload.msg = msg
+    payload.has_new = has_new
+    payload.latest = latest
+    json_resp(payload)
 end
 
 function action_config()
@@ -563,32 +1097,40 @@ function action_config()
 
     local filter_ext_enabled = http.formvalue("filter_ext_enabled")
     local valid_extensions = http.formvalue("valid_extensions")
+    local cache_ttl = http.formvalue("cache_ttl")
+
+    -- The token is never echoed back to the browser; "__UNCHANGED__" keeps it.
+    local github_token = nil
+    local token_field = http.formvalue("github_token")
+    if token_field ~= nil and token_field ~= "__UNCHANGED__" then
+        github_token = trim(token_field)
+    end
 
     local has_basic = (http.formvalue("repo") ~= nil) or (keep_config ~= nil) or (http.formvalue("fetch_timeout") ~= nil)
     if has_basic and repo == "" then
         json_resp({
             ok = false,
             msg = tr("GitHub repository cannot be empty"),
-            config = get_cfg()
+            config = public_cfg()
         })
         return
     end
 
-    set_cfg(
-        has_basic and repo or nil,
-        nil,
-        keep_config,
-        fetch_timeout,
-        filter_ext_enabled,
-        valid_extensions
-    )
+    set_cfg({
+        repo = has_basic and repo or nil,
+        keep_config = keep_config,
+        fetch_timeout = fetch_timeout,
+        cache_ttl = cache_ttl,
+        github_token = github_token,
+        filter_ext_enabled = filter_ext_enabled,
+        valid_extensions = valid_extensions
+    })
 
     json_resp({
         ok = true,
-        config = get_cfg()
+        config = public_cfg()
     })
 end
-
 function action_download()
     local repo = normalize_repo(http.formvalue("repo") or "")
     local selected_release = trim(http.formvalue("selected_release") or "")
@@ -610,7 +1152,7 @@ function action_download()
         return
     end
 
-    set_cfg(repo, selected_release, keep_config)
+    set_cfg({ repo = repo, selected_release = selected_release, keep_config = keep_config })
 
     if selected_release == "" then
         logs[#logs + 1] = tr("Please select firmware to upgrade")

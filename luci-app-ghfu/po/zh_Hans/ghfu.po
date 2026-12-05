@@ -270,3 +270,78 @@ msgstr "  期望值："
 
 msgid "  Got:      "
 msgstr "  实际值："
+
+msgid "Release Cache (seconds)"
+msgstr "Release 缓存（秒）"
+
+msgid "0 ~ 3600 seconds. Reuses the fetched release list instead of calling the GitHub API every time. 0 disables the cache."
+msgstr "0 ~ 3600 秒。复用已获取的 Release 列表，避免每次都调用 GitHub API。设为 0 表示禁用缓存。"
+
+msgid "GitHub Token (optional)"
+msgstr "GitHub Token（可选）"
+
+msgid "A token raises the API quota from 60 to 5000 requests per hour. Leave empty to keep the saved token."
+msgstr "填写后 API 配额由每 IP 每小时 60 次提升至 5000 次。留空表示保留已保存的 Token。"
+
+msgid "token configured"
+msgstr "已配置 Token"
+
+msgid "no token"
+msgstr "未配置 Token"
+
+msgid "Remove saved token"
+msgstr "删除已保存的 Token"
+
+msgid "Cause: "
+msgstr "原因："
+
+msgid "Served from the local cache (%d seconds old), no API request was made."
+msgstr "使用本地缓存（%d 秒前获取），未发起 API 请求。"
+
+msgid "The release list was loaded through the fallback channel."
+msgstr "Release 列表通过备用通道获取。"
+
+msgid "The request timed out before the device answered. The device may still be fetching, try again or increase the fetch timeout."
+msgstr "设备响应超时。设备可能仍在获取，请稍后重试或增大获取超时时间。"
+
+msgid "GitHub API rate limit reached"
+msgstr "GitHub API 配额已用尽"
+
+msgid ", the free limit is 60 requests per hour per IP. Fill in a GitHub token or wait for the limit to reset."
+msgstr "，免费额度为每 IP 每小时 60 次。请填写 GitHub Token 或等待配额重置。"
+
+msgid "GitHub repository not found or is private"
+msgstr "GitHub 仓库不存在或为私有仓库"
+
+msgid "DNS resolution failed, the device cannot resolve github.com"
+msgstr "DNS 解析失败，设备无法解析 github.com"
+
+msgid "HTTPS certificate verification failed, please check system time and ca-bundle"
+msgstr "HTTPS 证书校验失败，请检查系统时间与 ca-bundle"
+
+msgid "Connection to GitHub timed out"
+msgstr "连接 GitHub 超时"
+
+msgid "Connection to GitHub was refused"
+msgstr "连接 GitHub 被拒绝"
+
+msgid "Network is unreachable"
+msgstr "网络不可达"
+
+msgid "GitHub token is invalid or expired"
+msgstr "GitHub Token 无效或已过期"
+
+msgid "GitHub refused the request (HTTP 403)"
+msgstr "GitHub 拒绝了请求（HTTP 403）"
+
+msgid "GitHub server error, please retry later"
+msgstr "GitHub 服务器错误，请稍后重试"
+
+msgid "No downloadable firmware was found in this repository"
+msgstr "该仓库中没有找到可下载的固件"
+
+msgid "GitHub API is rate limited, release list loaded through the fallback channel"
+msgstr "GitHub API 已触发限流，Release 列表通过备用通道获取"
+
+msgid "Network unavailable, showing the last successfully fetched release"
+msgstr "网络不可用，显示上次成功获取的 Release"

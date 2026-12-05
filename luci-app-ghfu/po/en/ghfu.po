@@ -270,14 +270,77 @@ msgstr "No firmware named %s was found in the latest release. Please filter manu
 msgid "Upgrade workflow is running, please wait until current operation finishes"
 msgstr "Upgrade workflow is running, please wait until current operation finishes"
 
-msgid "SHA256 verification passed: "
-msgstr "SHA256 verification passed: "
+msgid "Release Cache (seconds)"
+msgstr "Release Cache (seconds)"
 
-msgid "SHA256 verification failed, upgrade cancelled"
-msgstr "SHA256 verification failed, upgrade cancelled"
+msgid "0 ~ 3600 seconds. Reuses the fetched release list instead of calling the GitHub API every time. 0 disables the cache."
+msgstr "0 ~ 3600 seconds. Reuses the fetched release list instead of calling the GitHub API every time. 0 disables the cache."
 
-msgid "  Expected: "
-msgstr "  Expected: "
+msgid "GitHub Token (optional)"
+msgstr "GitHub Token (optional)"
 
-msgid "  Got:      "
-msgstr "  Got:      "
+msgid "A token raises the API quota from 60 to 5000 requests per hour. Leave empty to keep the saved token."
+msgstr "A token raises the API quota from 60 to 5000 requests per hour. Leave empty to keep the saved token."
+
+msgid "token configured"
+msgstr "token configured"
+
+msgid "no token"
+msgstr "no token"
+
+msgid "Remove saved token"
+msgstr "Remove saved token"
+
+msgid "Cause: "
+msgstr "Cause: "
+
+msgid "Served from the local cache (%d seconds old), no API request was made."
+msgstr "Served from the local cache (%d seconds old), no API request was made."
+
+msgid "The release list was loaded through the fallback channel."
+msgstr "The release list was loaded through the fallback channel."
+
+msgid "The request timed out before the device answered. The device may still be fetching, try again or increase the fetch timeout."
+msgstr "The request timed out before the device answered. The device may still be fetching, try again or increase the fetch timeout."
+
+msgid "GitHub API rate limit reached"
+msgstr "GitHub API rate limit reached"
+
+msgid ", the free limit is 60 requests per hour per IP. Fill in a GitHub token or wait for the limit to reset."
+msgstr ", the free limit is 60 requests per hour per IP. Fill in a GitHub token or wait for the limit to reset."
+
+msgid "GitHub repository not found or is private"
+msgstr "GitHub repository not found or is private"
+
+msgid "DNS resolution failed, the device cannot resolve github.com"
+msgstr "DNS resolution failed, the device cannot resolve github.com"
+
+msgid "HTTPS certificate verification failed, please check system time and ca-bundle"
+msgstr "HTTPS certificate verification failed, please check system time and ca-bundle"
+
+msgid "Connection to GitHub timed out"
+msgstr "Connection to GitHub timed out"
+
+msgid "Connection to GitHub was refused"
+msgstr "Connection to GitHub was refused"
+
+msgid "Network is unreachable"
+msgstr "Network is unreachable"
+
+msgid "GitHub token is invalid or expired"
+msgstr "GitHub token is invalid or expired"
+
+msgid "GitHub refused the request (HTTP 403)"
+msgstr "GitHub refused the request (HTTP 403)"
+
+msgid "GitHub server error, please retry later"
+msgstr "GitHub server error, please retry later"
+
+msgid "No downloadable firmware was found in this repository"
+msgstr "No downloadable firmware was found in this repository"
+
+msgid "GitHub API is rate limited, release list loaded through the fallback channel"
+msgstr "GitHub API is rate limited, release list loaded through the fallback channel"
+
+msgid "Network unavailable, showing the last successfully fetched release"
+msgstr "Network unavailable, showing the last successfully fetched release"

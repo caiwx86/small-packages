@@ -240,6 +240,10 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         width: 100%;
         max-width: 100%;
         max-height: 280px;
+        /* The LuCI theme applies display:flex to generic div children of
+           .cbi-value-field; that turns every asset row into a stretched flex
+           line and scatters the list. Force normal block flow here. */
+        display: block !important;
         overflow: auto;
         border: 1px solid var(--ghfu-border-assets);
         border-radius: 8px;
@@ -282,12 +286,26 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         pointer-events: none;
     }
 
+    #ghfu_assets .ghfu-asset-body {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
     #ghfu_assets .ghfu-asset-name {
         color: var(--ghfu-text);
-        flex: 1;
         min-width: 0;
+        overflow-wrap: anywhere;
         word-break: break-word;
         line-height: 1.4;
+    }
+
+    #ghfu_assets .ghfu-asset-meta {
+        color: var(--ghfu-text-muted);
+        font-size: 12px;
+        line-height: 1.3;
     }
 
     #ghfu_log {
@@ -659,6 +677,26 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
             </div>
 
             <div class="cbi-value">
+                <label class="cbi-value-title" for="ghfu_cache_ttl" id="ghfu_cache_ttl_label"></label>
+                <div class="cbi-value-field" style="display:flex;align-items:center;gap:10px;">
+                    <input id="ghfu_cache_ttl" class="cbi-input-text" type="number" min="0" max="3600" value="120" style="width:80px;" />
+                    <span id="ghfu_cache_ttl_hint" style="color:var(--ghfu-text-muted);font-size:12px;"></span>
+                </div>
+            </div>
+
+            <div class="cbi-value">
+                <label class="cbi-value-title" for="ghfu_token" id="ghfu_token_label"></label>
+                <div class="cbi-value-field" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <input id="ghfu_token" class="cbi-input-text ghfu-wide" type="password" autocomplete="new-password" />
+                    <span id="ghfu_token_hint" style="color:var(--ghfu-text-muted);font-size:12px;"></span>
+                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ghfu-text-muted);">
+                        <input id="ghfu_token_clear" type="checkbox" />
+                        <span id="ghfu_token_clear_label"></span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="cbi-value">
                 <div class="cbi-value-title"></div>
                 <div class="cbi-value-field ghfu-basic-toggle-row">
                     <div>
@@ -785,10 +823,20 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         countdownLockMsg: '<%:Firmware is ready. System upgrade will start in %d seconds. Please do not leave this page.%>',
         timeoutLabel: '<%:Fetch Timeout (seconds)%>',
         timeoutHint: '<%:5 ~ 300 seconds. Limits GitHub API fetch time.%>',
+        cacheTtlLabel: '<%:Release Cache (seconds)%>',
+        cacheTtlHint: '<%:0 ~ 3600 seconds. Reuses the fetched release list instead of calling the GitHub API every time. 0 disables the cache.%>',
+        tokenLabel: '<%:GitHub Token (optional)%>',
+        tokenHint: '<%:A token raises the API quota from 60 to 5000 requests per hour. Leave empty to keep the saved token.%>',
+        tokenSet: '<%:token configured%>',
+        tokenNotSet: '<%:no token%>',
+        tokenClearLabel: '<%:Remove saved token%>',
+        cause: '<%:Cause: %>',
+        cacheHint: '<%:Served from the local cache (%d seconds old), no API request was made.%>',
+        degradedHint: '<%:The release list was loaded through the fallback channel.%>',
         saveBasicBtn: '<%:Save Basic Configuration%>',
         savingBasic: '<%:Saving basic configuration...%>',
         basicSaved: '<%:Basic configuration saved%>',
-        fetchTimedOut: '<%:Unable to fetch GitHub Release, please check your network connection%>',
+        fetchTimedOut: '<%:The request timed out before the device answered. The device may still be fetching, try again or increase the fetch timeout.%>',
         notesBtn: '<%:Read Latest Release Notes%>',
         notesUnavailable: '<%:Latest release page URL is unavailable, please fetch latest release again%>',
         popupBlocked: '<%:Unable to open a new window. Please allow pop-ups in your browser.%>',
@@ -837,6 +885,23 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         }
         var extEl = byId('ghfu_filter_ext_enabled');
         if (extEl) { extEl.checked = filterExtEnabled; }
+
+        var ttlEl = byId('ghfu_cache_ttl');
+        if (ttlEl && typeof cfg.cache_ttl !== 'undefined' && cfg.cache_ttl !== null && cfg.cache_ttl !== '') {
+            ttlEl.value = String(cfg.cache_ttl);
+        }
+
+        var tokenEl = byId('ghfu_token');
+        var tokenHint = byId('ghfu_token_hint');
+        if (tokenEl && tokenHint) {
+            if (cfg.github_token_set) {
+                tokenEl.placeholder = '********';
+                tokenHint.textContent = t('tokenSet') + (cfg.github_token_hint ? ' (' + cfg.github_token_hint + ')' : '');
+            } else {
+                tokenEl.placeholder = '';
+                tokenHint.textContent = t('tokenNotSet');
+            }
+        }
     }
 
     function updateFilteredAssetsLabel() {
@@ -861,6 +926,9 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         setDisabled('ghfu_repo', busy);
         setDisabled('ghfu_release', busy);
         setDisabled('ghfu_timeout', busy);
+        setDisabled('ghfu_cache_ttl', busy);
+        setDisabled('ghfu_token', busy);
+        setDisabled('ghfu_token_clear', busy);
         setDisabled('ghfu_keep', busy);
         setDisabled('ghfu_filter_ext_enabled', busy);
         setDisabled('ghfu_search', busy);
@@ -1042,6 +1110,11 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         byId('ghfu_modal_msg').textContent = t('upgradingMsg');
         byId('ghfu_timeout_label').textContent = t('timeoutLabel');
         byId('ghfu_timeout_hint').textContent = t('timeoutHint');
+        byId('ghfu_cache_ttl_label').textContent = t('cacheTtlLabel');
+        byId('ghfu_cache_ttl_hint').textContent = t('cacheTtlHint');
+        byId('ghfu_token_label').textContent = t('tokenLabel');
+        byId('ghfu_token_hint').textContent = t('tokenHint');
+        byId('ghfu_token_clear_label').textContent = t('tokenClearLabel');
         byId('ghfu_basic_save').textContent = t('saveBasicBtn');
 
         renderStatusCard({
@@ -1266,9 +1339,20 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
                 input.checked = true;
             }
 
+            var body = document.createElement('div');
+            body.className = 'ghfu-asset-body';
+
             var nameSpan = document.createElement('span');
             nameSpan.className = 'ghfu-asset-name';
-            nameSpan.textContent = (a.name || '') + ' (' + humanSize(a.size || 0) + ')';
+            nameSpan.textContent = a.name || '';
+            nameSpan.title = a.name || '';
+
+            var metaSpan = document.createElement('span');
+            metaSpan.className = 'ghfu-asset-meta';
+            metaSpan.textContent = humanSize(a.size || 0);
+
+            body.appendChild(nameSpan);
+            body.appendChild(metaSpan);
 
             row.addEventListener('click', function() {
                 if (upgradeWorkflowBusy) {
@@ -1281,7 +1365,7 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
             });
 
             row.appendChild(input);
-            row.appendChild(nameSpan);
+            row.appendChild(body);
             box.appendChild(row);
         });
 
@@ -1358,6 +1442,21 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         if (timeoutSec > 300) timeoutSec = 300;
         byId('ghfu_timeout').value = String(timeoutSec);
 
+        var cacheTtl = parseInt(byId('ghfu_cache_ttl').value, 10);
+        if (isNaN(cacheTtl)) cacheTtl = 120;
+        if (cacheTtl < 0) cacheTtl = 0;
+        if (cacheTtl > 3600) cacheTtl = 3600;
+        byId('ghfu_cache_ttl').value = String(cacheTtl);
+
+        // An empty password box must not wipe the saved token.
+        var tokenVal = trim(byId('ghfu_token').value || '');
+        var tokenField = '__UNCHANGED__';
+        if (byId('ghfu_token_clear').checked) {
+            tokenField = '';
+        } else if (tokenVal !== '') {
+            tokenField = tokenVal;
+        }
+
         byId('ghfu_basic_save').disabled = true;
         appendLog(t('savingBasic'));
 
@@ -1365,6 +1464,8 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
             repo: repo,
             keep_config: keepConfig,
             fetch_timeout: String(timeoutSec),
+            cache_ttl: String(cacheTtl),
+            github_token: tokenField,
             filter_ext_enabled: filterExtEnabledVal
         }).then(function(resp) {
             byId('ghfu_basic_save').disabled = false;
@@ -1377,6 +1478,8 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
                 byId('ghfu_repo').value = resp.config.github_repo || repo;
                 byId('ghfu_keep').checked = (resp.config.keep_config || '1') === '1';
                 byId('ghfu_timeout').value = resp.config.fetch_timeout || String(timeoutSec);
+                byId('ghfu_token').value = '';
+                byId('ghfu_token_clear').checked = false;
                 updateConfig(resp.config);
             }
 
@@ -1432,7 +1535,7 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         });
     }
 
-    function refreshStatus() {
+    function refreshStatus(force) {
         if (!ensureNotBusy()) {
             return;
         }
@@ -1456,8 +1559,9 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
 
         requestWithTimeout(
             '<%=url([[admin]], [[system]], [[ghfu]], [[status]])%>',
-            { repo: repo, fetch_timeout: String(timeoutSec) },
-            (timeoutSec + 5) * 1000
+            force ? { repo: repo, fetch_timeout: String(timeoutSec), force: '1' }
+                  : { repo: repo, fetch_timeout: String(timeoutSec) },
+            (timeoutSec * 2 + 10) * 1000
         ).then(function(resp) {
             appVersion = String(resp && resp.app_version || '');
             updateTitle();
@@ -1534,6 +1638,17 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
 
                 appendLog(t('latestRelease') + ((resp.latest && resp.latest.release_name) || '-'));
                 appendLog(resp.msg || t('statusUpdated'));
+                if (resp.degraded) {
+                    if (resp.problem_msg) {
+                        appendLog(t('cause') + resp.problem_msg);
+                    }
+                    if (resp.stale) {
+                        appendLog(t('degradedHint'));
+                    }
+                }
+                if (resp.cache_hit && resp.cache_age) {
+                    appendLog(t('cacheHint').replace('%d', String(resp.cache_age)));
+                }
                 if (resp.fallback_used) {
                     appendLog(t('fallbackUsedHint'));
                 } else if (resp.partial_assets) {
@@ -1789,7 +1904,7 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         e.returnValue = '';
     });
 
-    byId('ghfu_refresh').addEventListener('click', refreshStatus);
+    byId('ghfu_refresh').addEventListener('click', function() { refreshStatus(true); });
     byId('ghfu_upgrade').addEventListener('click', doDownload);
     byId('ghfu_basic_save').addEventListener('click', saveBasicConfig);
     byId('ghfu_search').addEventListener('input', renderAssets);

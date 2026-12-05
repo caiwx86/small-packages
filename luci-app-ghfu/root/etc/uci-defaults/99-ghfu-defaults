@@ -7,11 +7,19 @@ set ghfu.main.github_repo='smallprogram/OpenWrtAction'
 set ghfu.main.selected_release=''
 set ghfu.main.keep_config='1'
 set ghfu.main.fetch_timeout='15'
+set ghfu.main.cache_ttl='120'
+set ghfu.main.github_token=''
 set ghfu.main.filter_ext_enabled='1'
 set ghfu.main.valid_extensions='.img .img.gz .bin .tar .itb .trx .chk .dlf .ari'
 EOF
     uci commit ghfu
 }
+
+# Add options introduced by newer releases without touching existing values.
+_changed=0
+uci -q show ghfu.main | grep -q '\.cache_ttl=' || { uci -q set ghfu.main.cache_ttl='120'; _changed=1; }
+uci -q show ghfu.main | grep -q '\.github_token=' || { uci -q set ghfu.main.github_token=''; _changed=1; }
+[ "$_changed" = "1" ] && uci -q commit ghfu
 
 # Record firmware flash timestamp (recreated on every post-flash first boot)
 date +%s > /etc/ghfu_flash_epoch
