@@ -151,6 +151,7 @@ jobs:
         ) &
         (
         git_clone https://github.com/QiuSimons/vmlinux-btf
+        git_clone https://github.com/zzsj0928/luci-app-pushbot
         # git_sparse_clone kix https://github.com/QiuSimons/luci-app-daed \
         #      luci-app-daed daed
         # git_sparse_clone kix https://github.com/QiuSimons/luci-app-dae \
