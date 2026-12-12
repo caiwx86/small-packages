@@ -186,7 +186,7 @@ jobs:
         git_sparse_clone main https://github.com/timsaya/luci-app-bandix-plus \
               luci-app-bandix-plus
         git_sparse_clone main https://github.com/timsaya/openwrt-bandix-plus \
-              openwrt-bandix-plus && openwrt-bandix-plus bandix-plus
+              openwrt-bandix-plus && mv openwrt-bandix-plus bandix-plus
         git_sparse_clone main https://github.com/sirpdboy/netspeedtest \
               luci-app-netspeedtest ookla-speedtest homebox
         git_sparse_clone main https://github.com/sirpdboy/luci-app-taskplan \
