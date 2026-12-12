@@ -345,3 +345,31 @@ msgstr ""
 
 msgid "Network unavailable, showing the last successfully fetched release"
 msgstr ""
+
+msgid "Pin as default"
+msgstr ""
+
+msgid "Unpin"
+msgstr ""
+
+msgid "Pinned: %s"
+msgstr ""
+
+msgid "No pinned keyword"
+msgstr ""
+
+msgid "Pinned keyword: %s, it is applied automatically after each refresh"
+msgstr ""
+
+msgid "Pinned keyword cleared"
+msgstr ""
+
+msgid "Please type a keyword in the search box before pinning it"
+msgstr ""
+
+msgid "Filtered by pinned keyword: %s (%d matched)"
+msgstr ""
+
+msgid "Pinned keyword %s matched no firmware, falling back to the last used firmware name"
+msgstr ""
+

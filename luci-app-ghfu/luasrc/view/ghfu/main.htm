@@ -388,6 +388,52 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         text-align: left;
     }
 
+    .ghfu-card-assets .cbi-value > .cbi-value-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .ghfu-search-tools {
+        display: flex;
+        align-items: center;
+        gap: 6px 8px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        line-height: 1.4;
+    }
+
+    /* The status text takes a full line so the buttons never wrap oddly. */
+    .ghfu-search-state {
+        flex: 1 1 100%;
+        min-width: 0;
+        color: var(--ghfu-text-muted);
+        overflow-wrap: anywhere;
+    }
+
+    #ghfu-root .ghfu-mini-btn {
+        flex: 0 0 auto;
+        background: transparent !important;
+        border: 1px solid var(--ghfu-border) !important;
+        border-radius: 6px;
+        color: var(--ghfu-accent) !important;
+        font-size: 12px !important;
+        line-height: 1.2 !important;
+        padding: 3px 8px !important;
+        margin: 0 !important;
+        cursor: pointer;
+        white-space: nowrap;
+    }
+
+    #ghfu-root .ghfu-mini-btn:hover:not(:disabled) {
+        border-color: var(--ghfu-accent) !important;
+    }
+
+    #ghfu-root .ghfu-mini-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+    }
+
     .ghfu-card-assets .cbi-value-field,
     .ghfu-card-log .cbi-value-field {
         width: 100%;
@@ -722,7 +768,12 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
             <div class="cbi-value">
                 <label class="cbi-value-title" for="ghfu_search" id="ghfu_search_label"></label>
                 <div class="cbi-value-field">
-                    <input id="ghfu_search" class="cbi-input-text ghfu-wide" type="text" />
+                    <input id="ghfu_search" class="cbi-input-text ghfu-wide" type="text" maxlength="64" />
+                    <div class="ghfu-search-tools">
+                        <span id="ghfu_search_state" class="ghfu-search-state"></span>
+                        <button id="ghfu_search_pin" class="ghfu-mini-btn" type="button"></button>
+                        <button id="ghfu_search_unpin" class="ghfu-mini-btn" type="button"></button>
+                    </div>
                 </div>
             </div>
 
@@ -773,6 +824,15 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         repoLabel: '<%:GitHub Repository%>',
         searchLabel: '<%:Firmware Fuzzy Search%>',
         searchPlaceholder: '<%:Enter keyword to filter firmware names%>',
+        searchPinBtn: '<%:Pin as default%>',
+        searchUnpinBtn: '<%:Unpin%>',
+        searchPinned: '<%:Pinned: %s%>',
+        searchNotPinned: '<%:No pinned keyword%>',
+        pinKeywordSaved: '<%:Pinned keyword: %s, it is applied automatically after each refresh%>',
+        pinKeywordCleared: '<%:Pinned keyword cleared%>',
+        pinKeywordEmpty: '<%:Please type a keyword in the search box before pinning it%>',
+        pinnedFilterMatched: '<%:Filtered by pinned keyword: %s (%d matched)%>',
+        pinnedFilterNoMatch: '<%:Pinned keyword %s matched no firmware, falling back to the last used firmware name%>',
         releaseLabel: '<%:Last Updated Firmware%>',
         keepLabel: '<%:Keep Configuration%>',
         filterExtLabel: '<%:Filter Valid Extensions%>',
@@ -861,6 +921,7 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
     var downloadPollTimer = null;
     var filterExtEnabled = true;
     var validExtensions = ['.img', '.img.gz', '.bin', '.tar', '.itb', '.trx', '.chk', '.dlf', '.ari'];
+    var pinnedKeyword = '';
     var upgradeWorkflowBusy = false;
     var appVersion = '<%=app_version or ""%>';
 
@@ -870,6 +931,22 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
 
     function updateAssetsLabel(count) {
         byId('ghfu_assets_label').textContent = t('assetsLabelWithCount').replace('%d', String(count || 0));
+    }
+
+    function updateSearchState() {
+        var stateEl = byId('ghfu_search_state');
+        var unpinBtn = byId('ghfu_search_unpin');
+        var pinned = trim(pinnedKeyword);
+
+        if (stateEl) {
+            stateEl.textContent = pinned
+                ? t('searchPinned').replace('%s', pinned)
+                : t('searchNotPinned');
+        }
+
+        if (unpinBtn) {
+            unpinBtn.disabled = !pinned || !!upgradeWorkflowBusy;
+        }
     }
 
     function updateTitle() {
@@ -889,6 +966,15 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         var ttlEl = byId('ghfu_cache_ttl');
         if (ttlEl && typeof cfg.cache_ttl !== 'undefined' && cfg.cache_ttl !== null && cfg.cache_ttl !== '') {
             ttlEl.value = String(cfg.cache_ttl);
+        }
+
+        if (typeof cfg.search_keyword !== 'undefined' && cfg.search_keyword !== null) {
+            pinnedKeyword = trim(cfg.search_keyword);
+            var searchEl = byId('ghfu_search');
+            if (searchEl && !trim(searchEl.value) && !assets.length) {
+                searchEl.value = pinnedKeyword;
+            }
+            updateSearchState();
         }
 
         var tokenEl = byId('ghfu_token');
@@ -932,6 +1018,7 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         setDisabled('ghfu_keep', busy);
         setDisabled('ghfu_filter_ext_enabled', busy);
         setDisabled('ghfu_search', busy);
+        setDisabled('ghfu_search_pin', busy);
 
         setDisabled('ghfu_basic_save', busy);
         setDisabled('ghfu_ext_config_btn', busy);
@@ -1004,12 +1091,39 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
             return;
         }
 
+        var searchEl = byId('ghfu_search');
+        var pinned = trim(pinnedKeyword);
+
+        // 1) A user defined fixed keyword always comes first; only when it
+        //    matches nothing do we fall back to the original behaviour below.
+        if (pinned) {
+            searchEl.value = pinned;
+            renderAssets();
+
+            var pinnedHits = getSearchFilteredAssets();
+            if (pinnedHits.length > 0) {
+                appendLog(t('pinnedFilterMatched')
+                    .replace('%s', pinned)
+                    .replace('%d', String(pinnedHits.length)));
+                if (pinnedHits.length === 1) {
+                    selectAsset(pinnedHits[0], true);
+                }
+                return;
+            }
+
+            appendLog(t('pinnedFilterNoMatch').replace('%s', pinned));
+        }
+
+        // 2) Original logic: reuse the file name of the last selected firmware.
         var prevFirmware = extractFirmwareName(previousReleaseText);
         if (!prevFirmware) {
+            searchEl.value = '';
+            selectedAsset = null;
+            renderAssets();
             return;
         }
 
-        byId('ghfu_search').value = prevFirmware;
+        searchEl.value = prevFirmware;
         renderAssets();
 
         var visible = getVisibleAssets();
@@ -1030,6 +1144,60 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         appendLog(t('autoFilterNoMatch').replace('%s', prevFirmware));
         selectedAsset = null;
         renderAssets();
+    }
+
+    function savePinnedKeyword() {
+        if (!ensureNotBusy()) {
+            return;
+        }
+
+        var kw = trim(byId('ghfu_search').value || '');
+        if (!kw) {
+            appendLog(t('pinKeywordEmpty'));
+            return;
+        }
+
+        byId('ghfu_search_pin').disabled = true;
+        request('<%=url([[admin]], [[system]], [[ghfu]], [[config]])%>', {
+            search_keyword: kw
+        }).then(function(resp) {
+            byId('ghfu_search_pin').disabled = false;
+            if (!resp || !resp.ok) {
+                appendLog((resp && resp.msg) || t('requestFailed'));
+                return;
+            }
+            pinnedKeyword = trim((resp.config && resp.config.search_keyword) || kw);
+            updateConfig(resp.config);
+            updateSearchState();
+            appendLog(t('pinKeywordSaved').replace('%s', pinnedKeyword));
+        }).catch(function(err) {
+            byId('ghfu_search_pin').disabled = false;
+            appendLog(t('requestFailed') + err);
+        });
+    }
+
+    function clearPinnedKeyword() {
+        if (!ensureNotBusy()) {
+            return;
+        }
+
+        byId('ghfu_search_unpin').disabled = true;
+        request('<%=url([[admin]], [[system]], [[ghfu]], [[config]])%>', {
+            search_keyword: ''
+        }).then(function(resp) {
+            byId('ghfu_search_unpin').disabled = false;
+            if (!resp || !resp.ok) {
+                appendLog((resp && resp.msg) || t('requestFailed'));
+                return;
+            }
+            pinnedKeyword = '';
+            updateConfig(resp.config);
+            updateSearchState();
+            appendLog(t('pinKeywordCleared'));
+        }).catch(function(err) {
+            byId('ghfu_search_unpin').disabled = false;
+            appendLog(t('requestFailed') + err);
+        });
     }
 
     /* 检测当前主题是否为暗色，并给 root 元素打标记 */
@@ -1091,6 +1259,9 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
         byId('ghfu_repo_label').textContent = t('repoLabel');
         byId('ghfu_search_label').textContent = t('searchLabel');
         byId('ghfu_search').placeholder = t('searchPlaceholder');
+        byId('ghfu_search_pin').textContent = t('searchPinBtn');
+        byId('ghfu_search_unpin').textContent = t('searchUnpinBtn');
+        updateSearchState();
         byId('ghfu_release_label').textContent = t('releaseLabel');
         byId('ghfu_keep_label').textContent = t('keepLabel');
         byId('ghfu_filter_ext_label').textContent = t('filterExtLabel');
@@ -1908,6 +2079,8 @@ Repository: https://github.com/smallprogram/luci-app-ghfu
     byId('ghfu_upgrade').addEventListener('click', doDownload);
     byId('ghfu_basic_save').addEventListener('click', saveBasicConfig);
     byId('ghfu_search').addEventListener('input', renderAssets);
+    byId('ghfu_search_pin').addEventListener('click', savePinnedKeyword);
+    byId('ghfu_search_unpin').addEventListener('click', clearPinnedKeyword);
     byId('ghfu_filter_ext_enabled').addEventListener('change', function() {
         if (upgradeWorkflowBusy) { return; }
         filterExtEnabled = this.checked;

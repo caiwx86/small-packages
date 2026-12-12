@@ -344,3 +344,31 @@ msgstr "GitHub API is rate limited, release list loaded through the fallback cha
 
 msgid "Network unavailable, showing the last successfully fetched release"
 msgstr "Network unavailable, showing the last successfully fetched release"
+
+msgid "Pin as default"
+msgstr "Pin as default"
+
+msgid "Unpin"
+msgstr "Unpin"
+
+msgid "Pinned: %s"
+msgstr "Pinned: %s"
+
+msgid "No pinned keyword"
+msgstr "No pinned keyword"
+
+msgid "Pinned keyword: %s, it is applied automatically after each refresh"
+msgstr "Pinned keyword: %s, it is applied automatically after each refresh"
+
+msgid "Pinned keyword cleared"
+msgstr "Pinned keyword cleared"
+
+msgid "Please type a keyword in the search box before pinning it"
+msgstr "Please type a keyword in the search box before pinning it"
+
+msgid "Filtered by pinned keyword: %s (%d matched)"
+msgstr "Filtered by pinned keyword: %s (%d matched)"
+
+msgid "Pinned keyword %s matched no firmware, falling back to the last used firmware name"
+msgstr "Pinned keyword %s matched no firmware, falling back to the last used firmware name"
+

@@ -101,6 +101,11 @@ local function migrate_legacy_filter_cfg()
         changed = true
     end
 
+    if uci:get(CFG, SEC, "search_keyword") == nil then
+        uci:set(CFG, SEC, "search_keyword", "")
+        changed = true
+    end
+
     if uci:get(CFG, SEC, "filter_prefix_enabled") ~= nil then
         uci:delete(CFG, SEC, "filter_prefix_enabled")
         changed = true
@@ -128,6 +133,7 @@ local function get_cfg()
     return {
         github_repo = uci:get(CFG, SEC, "github_repo") or "smallprogram/OpenWrtAction",
         github_token = uci:get(CFG, SEC, "github_token") or "",
+        search_keyword = uci:get(CFG, SEC, "search_keyword") or "",
         selected_release = uci:get(CFG, SEC, "selected_release") or "",
         keep_config = uci:get(CFG, SEC, "keep_config") or "1",
         fetch_timeout = uci:get(CFG, SEC, "fetch_timeout") or tostring(DEFAULT_FETCH_TIMEOUT),
@@ -151,6 +157,32 @@ local function public_cfg()
         cfg.github_token_hint = "***"
     end
     return cfg
+end
+
+local function utf8_truncate(s, maxchars)
+    local i, n = 1, 0
+    while i <= #s and n < maxchars do
+        local b = s:byte(i)
+        local step = 1
+        if b >= 0xF0 then
+            step = 4
+        elseif b >= 0xE0 then
+            step = 3
+        elseif b >= 0xC0 then
+            step = 2
+        end
+        i = i + step
+        n = n + 1
+    end
+    return s:sub(1, i - 1)
+end
+
+-- User defined fixed search keyword: single line, trimmed, at most 64 characters.
+local function normalize_keyword(kw)
+    kw = trim(kw or "")
+    kw = kw:gsub("[\r\n\t]+", " "):gsub("%s+", " ")
+    kw = trim(kw)
+    return utf8_truncate(kw, 64)
 end
 
 -- Write only when a value actually changes: avoid rewriting flash on every poll.
@@ -179,6 +211,10 @@ local function set_cfg(opts)
 
     if opts.github_token ~= nil and opts.github_token ~= "__UNCHANGED__" then
         put("github_token", trim(opts.github_token))
+    end
+
+    if opts.search_keyword ~= nil then
+        put("search_keyword", normalize_keyword(opts.search_keyword))
     end
 
     if opts.selected_release ~= nil then
@@ -1098,6 +1134,7 @@ function action_config()
     local filter_ext_enabled = http.formvalue("filter_ext_enabled")
     local valid_extensions = http.formvalue("valid_extensions")
     local cache_ttl = http.formvalue("cache_ttl")
+    local search_keyword = http.formvalue("search_keyword")
 
     -- The token is never echoed back to the browser; "__UNCHANGED__" keeps it.
     local github_token = nil
@@ -1122,6 +1159,7 @@ function action_config()
         fetch_timeout = fetch_timeout,
         cache_ttl = cache_ttl,
         github_token = github_token,
+        search_keyword = search_keyword,
         filter_ext_enabled = filter_ext_enabled,
         valid_extensions = valid_extensions
     })

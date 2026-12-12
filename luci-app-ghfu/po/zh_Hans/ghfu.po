@@ -345,3 +345,31 @@ msgstr "GitHub API 已触发限流，Release 列表通过备用通道获取"
 
 msgid "Network unavailable, showing the last successfully fetched release"
 msgstr "网络不可用，显示上次成功获取的 Release"
+
+msgid "Pin as default"
+msgstr "固定为默认"
+
+msgid "Unpin"
+msgstr "取消固定"
+
+msgid "Pinned: %s"
+msgstr "已固定：%s"
+
+msgid "No pinned keyword"
+msgstr "未固定关键字"
+
+msgid "Pinned keyword: %s, it is applied automatically after each refresh"
+msgstr "已固定关键字：%s，每次刷新后自动使用"
+
+msgid "Pinned keyword cleared"
+msgstr "已取消固定关键字"
+
+msgid "Please type a keyword in the search box before pinning it"
+msgstr "请先在检索框中填写要固定的关键字"
+
+msgid "Filtered by pinned keyword: %s (%d matched)"
+msgstr "使用固定关键字筛选：%s（匹配 %d 个）"
+
+msgid "Pinned keyword %s matched no firmware, falling back to the last used firmware name"
+msgstr "固定关键字 %s 没有匹配的固件，改用上次更新的固件名筛选"
+

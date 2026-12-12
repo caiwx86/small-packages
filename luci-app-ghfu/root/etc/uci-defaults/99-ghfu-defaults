@@ -9,6 +9,7 @@ set ghfu.main.keep_config='1'
 set ghfu.main.fetch_timeout='15'
 set ghfu.main.cache_ttl='120'
 set ghfu.main.github_token=''
+set ghfu.main.search_keyword=''
 set ghfu.main.filter_ext_enabled='1'
 set ghfu.main.valid_extensions='.img .img.gz .bin .tar .itb .trx .chk .dlf .ari'
 EOF
@@ -19,6 +20,7 @@ EOF
 _changed=0
 uci -q show ghfu.main | grep -q '\.cache_ttl=' || { uci -q set ghfu.main.cache_ttl='120'; _changed=1; }
 uci -q show ghfu.main | grep -q '\.github_token=' || { uci -q set ghfu.main.github_token=''; _changed=1; }
+uci -q show ghfu.main | grep -q '\.search_keyword=' || { uci -q set ghfu.main.search_keyword=''; _changed=1; }
 [ "$_changed" = "1" ] && uci -q commit ghfu
 
 # Record firmware flash timestamp (recreated on every post-flash first boot)
