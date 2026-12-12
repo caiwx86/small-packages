@@ -183,6 +183,8 @@ jobs:
         (
         git_sparse_clone main https://github.com/sirpdboy/luci-app-watchdog \
               watchdog luci-app-watchdog
+        git_sparse_clone main https://github.com/timsaya/luci-app-bandix-plus \
+              luci-app-bandix-plus
         git_sparse_clone main https://github.com/sirpdboy/netspeedtest \
               luci-app-netspeedtest ookla-speedtest homebox
         git_sparse_clone main https://github.com/sirpdboy/luci-app-taskplan \
