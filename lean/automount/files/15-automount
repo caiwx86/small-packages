@@ -1,0 +1,32 @@
+#!/bin/sh
+
+# Copyright (C) 2015 OpenWrt.org
+
+# hotplug-call sources this script. Skip unrelated events before block info.
+case "$ACTION:${DEVPATH##*/}" in
+	add:sd*|remove:sd*) ;;
+	*) return 0 ;;
+esac
+blkdev=${DEVPATH%/*}
+[ "${blkdev##*/}" != block ] || return 0
+device=${DEVPATH##*/}
+grep -qs "^/dev/$device " /proc/mounts && return 0
+
+skip=`block info | grep -vE '(f2fs|kernel|squashfs)' | sed 's/\(.*\): .*/\1/' | grep -q $device ; echo $?`
+
+if [ "$skip" -eq 1 ]; then
+	mntpnt=$device
+	case "$ACTION" in
+		add)
+			mkdir -p /mnt/$mntpnt
+			chmod 777 /mnt/$mntpnt
+			# Try to be gentle on solid state devices
+			mount -o rw,noatime,discard /dev/$device /mnt/$mntpnt
+			;;
+		remove)
+			# Once the device is removed, the /dev entry disappear. We need mountpoint
+			mountpoint=`mount |grep /dev/$device | sed 's/.* on \(.*\) type.*/\1/'`
+			umount -l $mountpoint
+			;;
+	esac
+fi
