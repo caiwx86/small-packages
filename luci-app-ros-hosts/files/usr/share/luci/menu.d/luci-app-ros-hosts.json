@@ -1,0 +1,26 @@
+{
+	"admin/network/ros_hosts": {
+		"title": "RouterOS 主机名同步",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "ros_hosts/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-ros-hosts" ],
+			"uci": { "ros_hosts": true }
+		}
+	},
+	"admin/network/ros_hosts/log": {
+		"title": "同步日志",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "ros_hosts/log"
+		},
+		"depends": {
+			"acl": [ "luci-app-ros-hosts" ],
+			"uci": { "ros_hosts": true }
+		}
+	}
+}

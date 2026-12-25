@@ -1,0 +1,103 @@
+#!/bin/sh
+# Edit one manual MAC -> name mapping in UCI (ros_hosts.general.extra_hosts),
+# then apply it immediately via ros_hosts_sync.
+#
+# Usage:
+#   ros_hosts_setname --set MAC NAME
+#   ros_hosts_setname --delete MAC
+#   ros_hosts_setname --list
+
+CONFIG=ros_hosts
+SYNC=/usr/bin/ros_hosts_sync
+
+is_mac() {
+	case "$1" in
+		[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+normalize_lines() (
+	awk '
+	function clean(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+	{
+		line = clean($0)
+		if (line == "") next
+		sep = index(line, "|")
+		if (sep > 0) {
+			mac = toupper(clean(substr(line, 1, sep - 1)))
+			name = clean(substr(line, sep + 1))
+		} else {
+			mac = toupper($1)
+			name = line
+			sub(/^[^ \t]+[ \t]+/, "", name)
+			name = clean(name)
+		}
+		gsub(/[|\r\n\t]/, " ", name)
+		clean(name)
+		if (mac ~ /^[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]$/ && name != "")
+			print mac, name
+	}'
+)
+
+commit_lines() (
+	local value="$1"
+	uci -q set "$CONFIG.general.extra_hosts=$value"
+	# Sentinel tells ros_hosts_persist.sh that this config is intact even when
+	# extra_hosts disappears (BusyBox uci removes options set to empty).
+	uci -q set "$CONFIG.general.extra_hosts_seen=1"
+	uci commit "$CONFIG"
+	# Mirror to the sysupgrade-proof backup immediately, without waiting for
+	# the next sync tick; also clears the mirror when all names were deleted.
+	[ -x /usr/bin/ros_hosts_persist.sh ] && \
+		/usr/bin/ros_hosts_persist.sh --check >/dev/null 2>&1
+)
+
+case "$1" in
+	--list)
+		uci -q get "$CONFIG.general.extra_hosts" | normalize_lines
+		exit 0
+		;;
+	--set)
+		mac=$(printf '%s' "$2" | tr 'a-f' 'A-F')
+		shift 2
+		name=$*
+		if ! is_mac "$mac"; then
+			echo "invalid MAC: $2" >&2
+			exit 1
+		fi
+		name=$(printf '%s' "$name" | tr -d '\r\n' | sed 's/[|]/ /g')
+		# trim leading/trailing spaces
+		name=$(printf '%s' "$name" | awk '{ gsub(/^[ \t]+|[ \t]+$/, "", $0); print }')
+		if [ -z "$name" ]; then
+			echo "empty name" >&2
+			exit 1
+		fi
+		old=$(uci -q get "$CONFIG.general.extra_hosts")
+		new=$( {
+			printf '%s\n' "$old" | normalize_lines | awk -v m="$mac" 'toupper($1) != m'
+			printf '%s %s\n' "$mac" "$name"
+		} )
+		commit_lines "$new" || exit 1
+		"$SYNC" --log "manual name set: $mac -> $name"
+		echo "$new"
+		"$SYNC"
+		;;
+	--delete)
+		mac=$(printf '%s' "$2" | tr 'a-f' 'A-F')
+		if ! is_mac "$mac"; then
+			echo "invalid MAC: $2" >&2
+			exit 1
+		fi
+		old=$(uci -q get "$CONFIG.general.extra_hosts")
+		new=$(printf '%s\n' "$old" | normalize_lines | awk -v m="$mac" 'toupper($1) != m')
+		commit_lines "$new" || exit 1
+		"$SYNC" --log "manual name deleted: $mac"
+		echo "$new"
+		"$SYNC"
+		;;
+	*)
+		echo "usage: $0 --set MAC NAME | --delete MAC | --list" >&2
+		exit 1
+		;;
+esac

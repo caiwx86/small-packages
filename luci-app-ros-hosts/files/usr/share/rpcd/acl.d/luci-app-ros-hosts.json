@@ -1,0 +1,19 @@
+{
+	"luci-app-ros-hosts": {
+		"description": "Grant access to RouterOS hostname sync configuration and actions",
+		"read": {
+			"uci": [ "ros_hosts" ],
+			"ubus": {
+				"ros_hosts": [ "status", "inventory", "names", "log_data", "umdns_status" ],
+				"umdns": [ "hosts" ]
+			}
+		},
+		"write": {
+			"uci": [ "ros_hosts" ],
+			"ubus": {
+				"uci": [ "add", "set", "delete", "order" ],
+				"ros_hosts": [ "sync", "setname", "delname", "log_clear" ]
+			}
+		}
+	}
+}

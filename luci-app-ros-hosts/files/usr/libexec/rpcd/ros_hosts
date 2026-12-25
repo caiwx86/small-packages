@@ -1,0 +1,219 @@
+#!/bin/sh
+# rpcd script plugin for luci-app-ros-hosts (no Lua, works on OpenWrt 24/25).
+# Exposed as ubus object "ros_hosts"; consumed by the JavaScript LuCI views.
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+
+SYNC=/usr/bin/ros_hosts_sync
+SETNAME=/usr/bin/ros_hosts_setname
+LOG=${LOG_FILE:-/tmp/ros_hosts.log}
+DEVICES=${DEVICES_FILE:-/tmp/ros_hosts.devices}
+STATE=${STATE_FILE:-/tmp/ros_hosts.state}
+
+is_mac() {
+	case "$1" in
+		[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+# jshn stores JSON state in shell variables, so loops must run in the current
+# shell (never in a pipeline subshell) and read from a file descriptor.
+add_lines_from_file() {
+	local file="$1" n="$2" tmp line
+	[ -f "$file" ] || return 0
+	tmp=$(mktemp /tmp/ros_hosts_rpc.XXXXXX) || return 0
+	if [ -n "$n" ]; then
+		tail -n "$n" "$file" > "$tmp"
+	else
+		cat "$file" > "$tmp"
+	fi
+	while IFS= read -r line; do
+		[ -n "$line" ] && json_add_string "" "$line"
+	done < "$tmp"
+	rm -f "$tmp"
+}
+
+add_state() {
+	local key val
+	[ -f "$STATE" ] || { json_add_string last "never"; json_add_int count 0; return; }
+	while IFS='=' read -r key val; do
+		case "$key" in
+			last) json_add_string last "$val" ;;
+			count) json_add_int count "${val:-0}" ;;
+		esac
+	done < "$STATE"
+}
+
+add_persist_status() {
+	local n=0
+	[ -f /etc/ros_hosts.backup ] && n=$(grep -c . /etc/ros_hosts.backup 2>/dev/null)
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	json_add_int backup_count "$n"
+	json_add_boolean sysupgrade_conf "$(grep -qxF '/etc/ros_hosts.backup' /etc/sysupgrade.conf 2>/dev/null && echo 1 || echo 0)"
+	json_add_boolean keep_d "$([ -f /lib/upgrade/keep.d/luci-app-ros-hosts ] && echo 1 || echo 0)"
+}
+
+add_umdns_status() {
+	local network=""
+	network=$(uci -q get 'umdns.@umdns[-1].network')
+	json_add_boolean enabled "$(/etc/init.d/umdns enabled >/dev/null 2>&1 && echo 1 || echo 0)"
+	json_add_boolean running "$(ubus list 2>/dev/null | grep -qw umdns && echo 1 || echo 0)"
+	json_add_string network "$network"
+}
+
+list_methods() {
+	json_init
+	json_add_object status; json_close_object
+	json_add_object sync; json_close_object
+	json_add_object inventory; json_close_object
+	json_add_object names; json_close_object
+	json_add_object setname; json_add_string mac "String"; json_add_string name "String"; json_close_object
+	json_add_object delname; json_add_string mac "String"; json_close_object
+	json_add_object log_data; json_close_object
+	json_add_object log_clear; json_close_object
+	json_add_object umdns_status; json_close_object
+	json_dump
+}
+
+call_method() {
+	local method="$1" input mac name output ok rc line tmp emac ename
+	input=$(cat)
+	if [ -n "$input" ]; then
+		json_load "$input" 2>/dev/null || json_init
+	else
+		json_init
+	fi
+	json_get_vars mac name
+
+	case "$method" in
+		status)
+			json_init
+			json_add_boolean ok 1
+			json_add_string enabled "$(uci -q get ros_hosts.general.enabled)"
+			add_state
+			json_add_int device_count "$( [ -f "$DEVICES" ] && wc -l < "$DEVICES" | tr -d ' ' || echo 0 )"
+			json_add_int named_count "$( "$SETNAME" --list 2>/dev/null | grep -c . )"
+			json_add_object umdns
+			add_umdns_status
+			json_close_object
+			json_add_object persist
+			add_persist_status
+			json_close_object
+			json_dump
+			;;
+		sync)
+			output=$("$SYNC" 2>&1)
+			rc=$?
+			json_init
+			json_add_boolean ok "$([ "$rc" -eq 0 ] && echo 1 || echo 0)"
+			json_add_string output "$output"
+			add_state
+			json_add_array log
+			add_lines_from_file "$LOG" 20
+			json_close_array
+			json_dump
+			;;
+		inventory)
+			json_init
+			json_add_boolean ok 1
+			json_add_array devices
+			if [ -f "$DEVICES" ]; then
+				while IFS='|' read -r dmac dip dname dsrc; do
+					[ -n "$dmac" ] || continue
+					json_add_object
+					json_add_string mac "$dmac"
+					json_add_string ip "$dip"
+					json_add_string name "$dname"
+					json_add_string source "$dsrc"
+					json_close_object
+				done < "$DEVICES"
+			fi
+			json_close_array
+			json_dump
+			;;
+		names)
+			json_init
+			json_add_boolean ok 1
+			json_add_array entries
+			tmp=$(mktemp /tmp/ros_hosts_rpc.XXXXXX)
+			if [ -n "$tmp" ]; then
+				"$SETNAME" --list 2>/dev/null > "$tmp"
+				while IFS= read -r line; do
+					[ -n "$line" ] || continue
+					emac=${line%% *}
+					ename=${line#* }
+					json_add_object
+					json_add_string mac "$emac"
+					json_add_string name "$ename"
+					json_close_object
+				done < "$tmp"
+				rm -f "$tmp"
+			fi
+			json_close_array
+			json_dump
+			;;
+		setname)
+			if ! is_mac "$mac" || [ -z "$name" ]; then
+				json_init
+				json_add_boolean ok 0
+				json_add_string error "invalid MAC or empty name"
+				json_dump
+				return 0
+			fi
+			output=$("$SETNAME" --set "$mac" "$name" 2>&1)
+			rc=$?
+			json_init
+			json_add_boolean ok "$([ "$rc" -eq 0 ] && echo 1 || echo 0)"
+			json_add_string output "$(printf '%s' "$output" | tail -n 3)"
+			json_dump
+			;;
+		delname)
+			if ! is_mac "$mac"; then
+				json_init
+				json_add_boolean ok 0
+				json_add_string error "invalid MAC"
+				json_dump
+				return 0
+			fi
+			output=$("$SETNAME" --delete "$mac" 2>&1)
+			rc=$?
+			json_init
+			json_add_boolean ok "$([ "$rc" -eq 0 ] && echo 1 || echo 0)"
+			json_add_string output "$(printf '%s' "$output" | tail -n 3)"
+			json_dump
+			;;
+		log_data)
+			json_init
+			json_add_boolean ok 1
+			json_add_array lines
+			add_lines_from_file "$LOG" 250
+			json_close_array
+			json_dump
+			;;
+		log_clear)
+			: > "$LOG" 2>/dev/null
+			json_init
+			json_add_boolean ok 1
+			json_dump
+			;;
+		umdns_status)
+			json_init
+			json_add_boolean ok 1
+			add_umdns_status
+			json_dump
+			;;
+		*)
+			json_init
+			json_add_boolean ok 0
+			json_add_string error "unknown method: $method"
+			json_dump
+			;;
+	esac
+}
+
+case "$1" in
+	list) list_methods ;;
+	call) shift; call_method "$@" ;;
+esac
