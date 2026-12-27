@@ -43,6 +43,9 @@ function formatHost() {
 }
 
 function buildUrl(st, port) {
+	if (st.embed_proxy === '1')
+		return (st.proxy_ready === '1' && port !== '0') ? '/netdata/' : null;
+
 	if (st.ssl === '1')
 		return 'https://' + formatHost() + ':' + port + '/';
 
@@ -50,6 +53,13 @@ function buildUrl(st, port) {
 		return null;
 
 	return 'http://' + formatHost() + ':' + port + '/';
+}
+
+function connectionLabel(st) {
+	if (st.embed_proxy === '1')
+		return _('反代 HTTP');
+
+	return st.ssl === '1' ? 'HTTPS' : 'HTTP';
 }
 
 function chip(label, value, id) {
@@ -92,6 +102,19 @@ return view.extend({
 			var st = res[1] || {};
 			var scheme = (window.location.protocol === 'https:') ? 'https' : 'http';
 			var want = (scheme === 'https' && st.tls === '1');
+
+			if (st.embed_proxy === '1') {
+				if (st.proxy_ready === '1')
+					return [ res[0], st ];
+
+				return fs.exec(CTL, [ 'ensure', scheme ]).then(function(r) {
+					var extra = parseStatus(r.stdout);
+					Object.keys(extra).forEach(function(k) { st[k] = extra[k]; });
+					return [ res[0], st ];
+				}, function() {
+					return [ res[0], st ];
+				});
+			}
 
 			if (want === (st.ssl === '1'))
 				return [ res[0], st ];
@@ -159,7 +182,7 @@ return view.extend({
 				chip(_('端口'), port, 'nd-chip-port'),
 				chip(_('PID'), running ? (st.pid || '-') : '-', 'nd-chip-pid'),
 				chip(_('版本'), st.version || '-', 'nd-chip-version'),
-				chip(_('连接'), st.ssl === '1' ? 'HTTPS' : 'HTTP', 'nd-chip-tls'),
+				chip(_('连接'), connectionLabel(st), 'nd-chip-tls'),
 				chip(_('开机自启'), st.enabled === '1' ? _('是') : _('否'), 'nd-chip-enabled')
 			])
 		]);
@@ -195,7 +218,10 @@ return view.extend({
 
 		o.description = _('Netdata 本身的访问控制仍然生效；如需从外网访问，请另行配置防火墙。');
 
-
+		o = s.option(form.Flag, 'embed_proxy', _('HTTPS 下通过 nginx 反代内嵌'));
+		o.default = '0';
+		o.rmempty = false;
+		o.description = _('开启后 Netdata 保持 HTTP，由 nginx 在同源 HTTPS 页面下提供 /netdata/ 反向代理，避免浏览器拦截混合内容。需使用 nginx 作为 LuCI 前端，并在 server 中包含 /etc/nginx/conf.d/*.locations。建议将监听地址设为仅本机。');
 
 		var feat = m.section(form.TypedSection, 'netdata', _('功能设置'));
 		feat.anonymous = true;
@@ -250,6 +276,11 @@ return view.extend({
 		o.default = '0';
 		o.rmempty = false;
 		o.description = _('需要另外安装 fping。');
+
+		o = feat.option(form.Flag, 'lowmem_auto', _('低内存自动保护'));
+		o.default = '1';
+		o.rmempty = false;
+		o.description = _('设备内存小于 256MB 时自动限制历史时长、采集间隔与 charts.d 采集，避免 OOM；关闭后完全按下方参数应用。');
 
 		var tlsNote = E('div', { 'id': 'nd-tls-note' });
 		updateTlsNote(tlsNote, st, this);
@@ -326,6 +357,23 @@ return view.extend({
 		});
 	},
 
+	syncProxy: function() {
+		var view = this;
+
+		return fs.exec(CTL, [ 'ensure', 'https' ]).then(function(res) {
+			var st = parseStatus(res.stdout);
+			var ok = st.proxy_ready === '1';
+			var msg = ok ? _('反向代理已就绪。')
+				: (st.proxy_error ? _('反向代理未就绪：%s').format(st.proxy_error)
+				                  : _('反向代理未就绪，请检查 nginx 配置。'));
+
+			ui.addNotification(null, E('p', msg), ok ? 'info' : 'error');
+			return view.refreshStatus();
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', e.message), 'error');
+		});
+	},
+
 	enableHttps: function() {
 		var view = this;
 
@@ -366,13 +414,38 @@ function updateStatusDom(st) {
 	setChip('nd-chip-port', _('端口'), st.port || '-');
 	setChip('nd-chip-pid', _('PID'), running ? (st.pid || '-') : '-');
 	setChip('nd-chip-version', _('版本'), st.version || '-');
-	setChip('nd-chip-tls', _('连接'), st.ssl === '1' ? 'HTTPS' : 'HTTP');
+	setChip('nd-chip-tls', _('连接'), connectionLabel(st));
 	setChip('nd-chip-enabled', _('开机自启'), st.enabled === '1' ? _('是') : _('否'));
 }
 
-function updateTlsNote(el, st, view) {
+function updateTlsNoteInner(el, st, view) {
 	while (el.firstChild)
 		el.removeChild(el.firstChild);
+
+	if (st.embed_proxy === '1') {
+		if (st.proxy_ready === '1') {
+			var note = [
+				_('反向代理已就绪：/netdata/ → http://127.0.0.1:%s/（Netdata 保持 HTTP，HTTPS 页面可直接同源内嵌）。')
+					.format(st.port || '19999')
+			];
+			if (st.proxy_error)
+				note.push(E('span', { 'class': 'nd-sub' }, ' ' + _('反向代理提示：%s').format(st.proxy_error)));
+			el.appendChild(E('div', { 'class': 'nd-note ok' }, note));
+		}
+		else {
+			var children = [
+				E('p', { 'class': 'nd-note error', 'style': 'margin:0 0 8px' },
+					st.proxy_error ? _('反向代理未就绪：%s').format(st.proxy_error)
+					               : _('反向代理未就绪，请检查 nginx 配置。'))
+			];
+			children.push(E('button', {
+				'class': 'nd-btn primary',
+				'click': ui.createHandlerFn(view, 'syncProxy')
+			}, [ E('span', { 'aria-hidden': 'true' }, '↻'), _('重新检测代理') ]));
+			el.appendChild(E('div', { 'class': 'nd-note' }, children));
+		}
+		return;
+	}
 
 	if (typeof st.tls === 'undefined') {
 		el.appendChild(E('div', { 'class': 'nd-note error' },
@@ -421,4 +494,18 @@ function updateTlsNote(el, st, view) {
 
 	el.appendChild(E('div', { 'class': 'nd-note' },
 		_('当前通过 HTTP 访问。使用 HTTPS 打开 LuCI 时会自动启用加密连接。')));
+}
+
+function updateTlsNote(el, st, view) {
+	updateTlsNoteInner(el, st, view);
+
+	var tier = st.mem_tier;
+	if (tier === 'tiny' || tier === 'small' || tier === 'medium') {
+		var label = tier === 'tiny' ? '≤64MB'
+			: (tier === 'small' ? '≤128MB' : '≤256MB');
+		var text = st.mem_guard
+			? _('低内存保护（%s）：已自动调整 %s；可在功能设置中关闭自动保护。').format(label, st.mem_guard)
+			: _('低内存模式（%s）：已采用较小的历史数据与采集配置。').format(label);
+		el.appendChild(E('div', { 'class': 'nd-note' }, text));
+	}
 }

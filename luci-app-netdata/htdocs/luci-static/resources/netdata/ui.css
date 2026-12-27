@@ -21,8 +21,8 @@
 	overflow: hidden;
 	border: 1px solid var(--nd-border);
 	border-radius: var(--nd-radius);
-	padding: 18px 20px;
-	margin: 0 0 14px;
+	padding: 13px 18px;
+	margin: 0 0 10px;
 	background:
 		radial-gradient(120% 140% at 0% 0%, rgba(47, 126, 247, 0.14), transparent 55%),
 		radial-gradient(120% 140% at 100% 0%, rgba(24, 160, 88, 0.10), transparent 55%),
@@ -165,18 +165,22 @@
 	transform: none;
 }
 
+/* Information panel: a grid keeps every field visible on one row per cell
+   instead of wrapping chips into unpredictable extra lines. */
 .nd-meta {
-	display: flex;
-	flex-wrap: wrap;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
 	gap: 8px;
-	margin-top: 14px;
+	margin-top: 10px;
 }
 
 .nd-chip {
-	display: inline-flex;
+	display: flex;
 	align-items: center;
-	gap: 5px;
-	padding: 4px 9px;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+	padding: 6px 10px;
 	border: 1px solid var(--nd-border);
 	border-radius: 9px;
 	background: var(--nd-surface);
@@ -188,6 +192,50 @@
 .nd-chip b {
 	color: inherit;
 	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Collapsed hero gives the dashboard the vertical space back. */
+.nd-hero.collapsed {
+	padding: 9px 16px;
+}
+
+.nd-hero.collapsed .nd-meta,
+.nd-hero.collapsed .nd-sub {
+	display: none;
+}
+
+.nd-info-toggle {
+	display: inline-grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 1px solid var(--nd-border);
+	border-radius: 8px;
+	background: var(--nd-surface);
+	color: inherit;
+	font-size: 12px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.nd-info-toggle:hover {
+	border-color: var(--nd-accent);
+	background: var(--nd-surface-2);
+}
+
+.nd-load-slow {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+	padding: 9px 14px;
+	border-top: 1px solid var(--nd-border);
+	background: var(--nd-surface-2);
+	font-size: 13px;
+	color: var(--nd-muted);
 }
 
 .nd-body {
@@ -282,8 +330,8 @@
 }
 
 .nd-note {
-	margin: 0 0 14px;
-	padding: 11px 14px;
+	margin: 0 0 10px;
+	padding: 9px 12px;
 	border: 1px solid rgba(230, 160, 30, 0.35);
 	border-radius: 12px;
 	background: rgba(230, 160, 30, 0.10);
@@ -408,6 +456,11 @@
 	}
 
 	.nd-meta {
-		margin-top: 12px;
+		grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+		margin-top: 10px;
+	}
+
+	.nd-load-slow .nd-btn {
+		flex: none;
 	}
 }

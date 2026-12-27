@@ -20,9 +20,17 @@ embedded directly over HTTPS without nginx, extra ports or a reverse proxy.
   The app reuses the certificate the browser already trusts for LuCI
   (/etc/uhttpd.crt, or the nginx certificate), or generates a self-signed one
   as a fallback. The iframe uses https://<host>:<port>/ directly.
-- Settings are reduced to three options: enable, port and listen address.
-  The old nginx toggle, basic-auth fields, certificate paths and logger switch
-  are gone.
+- Settings are enable, port, listen address, collector/frequency options, and
+  an optional "HTTPS 下通过 nginx 反代内嵌" (`embed_proxy`) switch. The old
+  basic-auth fields, certificate paths and logger switch are gone.
+- Reverse-proxy mode: when LuCI is opened over HTTPS, Netdata stays plain HTTP
+  on `127.0.0.1:<port>` and nginx serves the dashboard at `/netdata/` on the
+  same HTTPS origin as LuCI. The iframe never requests an insecure HTTP URL,
+  so browsers do not block it as mixed content and no TLS certificate is
+  needed on Netdata itself. This requires nginx to serve LuCI over HTTPS and
+  include `/etc/nginx/conf.d/*.locations` in its server block (the app
+  generates `/etc/nginx/conf.d/netdata.locations` automatically). Setting the
+  listen address to `127.0.0.1` is recommended in this mode.
 - The dashboard page has a modern card layout with live status, one-click
   start/stop/restart, fullscreen, reload and settings actions.
 - Status is refreshed automatically, the iframe is sized to the viewport
@@ -100,10 +108,17 @@ init; the LuCI app's built-in init fallback is already aligned with it.
   "Save & Apply" stops the service and disables autostart.
 - Service port: HTTP and HTTPS share this port; changing it restarts Netdata.
 - Listen address: all interfaces, or localhost only.
+- HTTPS 下通过 nginx 反代内嵌 (`embed_proxy`, default off): Netdata remains
+  HTTP; nginx proxies `/netdata/` to `http://127.0.0.1:<port>/` so the iframe
+  stays on the LuCI HTTPS origin. Requires nginx with
+  `include /etc/nginx/conf.d/*.locations;` in the HTTPS server block.
 
 Everything else is automatic:
 
-- When LuCI is opened over HTTPS, the app enables TLS on Netdata.
+- When `embed_proxy` is enabled, the app writes
+  `/etc/nginx/conf.d/netdata.locations`, reloads nginx and shows a clear
+  status/error card if nginx is not ready.
+- Otherwise, when LuCI is opened over HTTPS, the app enables TLS on Netdata.
 - The certificate is reused from the LuCI web server when possible:
   - uhttpd: /etc/uhttpd.crt and /etc/uhttpd.key
   - nginx: the certificate configured in /etc/config/nginx, or
@@ -121,15 +136,64 @@ Everything else is automatic:
 
 Netdata does not provide built-in user authentication. Keep it reachable only
 from the LAN (listen address, firewall, or the "[web] allow connections from"
-option) and do not expose the port to the internet. The old nginx basic-auth
-option from previous luci-app-netdata versions is no longer used, because the
-dashboard now runs over native TLS on the Netdata port.
+option) and do not expose the port to the internet. In reverse-proxy mode, set
+the listen address to `127.0.0.1` so Netdata is only reachable through nginx.
+The old nginx basic-auth option from previous luci-app-netdata versions is no
+longer generated automatically.
 
-## Defaults in netdata.conf
+## Low-memory devices
 
-The netdata-ssl package ships a netdata.conf with "update every = 2" and the
-apps/cgroups collectors disabled, which is suitable for routers. Reduce the
-update frequency further on very slow devices from the Advanced tab.
+Netdata's RAM database (`history` x charts) and optional shell collectors are
+the main memory consumers on small routers. On first install,
+`99_luci-app-netdata` picks UCI defaults from `/proc/meminfo` MemTotal:
+
+| MemTotal | update_every | memory_mode | history | charts.d |
+|---|---|---|---|---|
+| < 64 MB | 3 | none | 300 | off |
+| 64–128 MB | 3 | ram | 600 | off |
+| 128–256 MB | 2 | ram | 1800 | off |
+| >= 256 MB | 2 | ram | 3600 | on |
+
+`get_config` caches UCI in memory and netdata-ctl caches version / TLS buildinfo
+in `/tmp` so periodic status polls do not repeatedly fork the Netdata binary.
+The init script runs Netdata with `nice 10` and `oom_score_adj = 1000`, so a
+memory spike sacrifices monitoring rather than LuCI, nginx or the network stack.
+Metric databases live in `/tmp/netdata` (tmpfs); `memory mode = ram` already
+discards history on restart, so there is no loss of persistence.
+
+For devices upgraded from an earlier release, `netdata-ctl apply` clamps legacy
+defaults (2s / 3600s / charts.d=1) according to the same tiers and logs the
+adjustment; `mem_tier` and `mem_guard` are reported by `netdata-ctl status`.
+Set `lowmem_auto = 0` in UCI (or untick "低内存自动保护" in Settings) to keep
+your own values untouched. Set `nice`/worker count of nginx separately if the
+device has several CPU cores but very little RAM.
+
+## Dashboard loading and information panel
+
+The "正在加载 Netdata 仪表板…" overlay used to get stuck because the iframe
+`load` listener was attached 30ms after the element was created, while the
+local `/netdata/` reverse proxy often answers faster than that. Handlers are
+now attached at creation time (before insertion), a same-origin `readyState`
+probe covers the already-loaded case, and a 12s fallback replaces the spinner
+with a small slow/blocked hint plus Retry and Open-in-new-window buttons.
+Reload / Restart reuse the same helpers and re-arm the timeout.
+
+When the dashboard still fails while the reverse proxy is ready (`embed_proxy=1`,
+`proxy_ready=1`) — iframe `error`, a 12s timeout, or an nginx error page detected
+via the iframe title — the page retries once automatically: a single
+`netdata-ctl ensure https` call re-syncs the nginx location and backend probe,
+then the iframe is reloaded; only if that also fails does the hint switch to
+"已自动重试一次…" with the manual buttons. The retry is consumed up front so
+rpcd is never polled in a loop, a 6s watchdog covers a hung `ensure`, and
+hidden tabs defer the retry until they become visible again.
+
+The information panel is a responsive grid (`auto-fit`, 150px / 130px cells)
+with seven fields: port, PID, version, connection, listen address, autostart
+and memory tier. A ▾/▸ button collapses it (remembered in sessionStorage) so
+the dashboard gains the vertical space back. `fitFrame()` recomputes the iframe
+height on resize, fullscreen and collapse using the remaining viewport height
+(min 360px); the resize listener is registered once at module level instead of
+once per render.
 
 ## Troubleshooting
 
@@ -142,6 +206,13 @@ Dashboard is blank after switching to HTTPS
 "当前 Netdata 构建不支持 TLS"
 : netdata-ssl is not installed, or its init script was replaced. Install /
   reinstall netdata-ssl, then reload the page.
+
+"反向代理未就绪"
+: In `embed_proxy` mode check that nginx is installed and running, that the
+  HTTPS server block contains `include /etc/nginx/conf.d/*.locations;`, that
+  `/etc/nginx/conf.d/netdata.locations` exists, and that Netdata answers on
+  `http://127.0.0.1:<port>/`. The status card shows the exact reason; click
+  "重新检测代理" or run `/usr/libexec/luci-app-netdata/netdata-ctl proxy`.
 
 Port change has no effect
 : Check that the port is free and that the [web] section in the Advanced tab

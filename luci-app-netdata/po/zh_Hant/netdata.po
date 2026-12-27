@@ -225,3 +225,81 @@ msgstr "進階"
 
 msgid "Grant UCI and service control access for netdata"
 msgstr "授予存取 LuCI 應用程式 netdata 的 UCI 與服務控制權限"
+
+msgid "HTTPS 下通过 nginx 反代内嵌"
+msgstr "HTTPS 下透過 nginx 反代內嵌"
+
+msgid "开启后 Netdata 保持 HTTP，由 nginx 在同源 HTTPS 页面下提供 /netdata/ 反向代理，避免浏览器拦截混合内容。需使用 nginx 作为 LuCI 前端，并在 server 中包含 /etc/nginx/conf.d/*.locations。建议将监听地址设为仅本机。"
+msgstr "開啟後 Netdata 保持 HTTP，由 nginx 在同源 HTTPS 頁面下提供 /netdata/ 反向代理，避免瀏覽器攔截混合內容。需使用 nginx 作為 LuCI 前端，並在 server 中包含 /etc/nginx/conf.d/*.locations。建議將監聽位址設為僅本機。"
+
+msgid "反向代理未就绪"
+msgstr "反向代理未就緒"
+
+msgid "反向代理未就绪：%s"
+msgstr "反向代理未就緒：%s"
+
+msgid "反向代理未就绪，请检查 nginx 配置。"
+msgstr "反向代理未就緒，請檢查 nginx 設定。"
+
+msgid "反向代理已就绪。"
+msgstr "反向代理已就緒。"
+
+msgid "反向代理已就绪，正在重新加载…"
+msgstr "反向代理已就緒，正在重新載入…"
+
+msgid "反向代理已就绪：/netdata/ → http://127.0.0.1:%s/（Netdata 保持 HTTP，HTTPS 页面可直接同源内嵌）。"
+msgstr "反向代理已就緒：/netdata/ → http://127.0.0.1:%s/（Netdata 保持 HTTP，HTTPS 頁面可直接同源內嵌）。"
+
+msgid "重新检测代理"
+msgstr "重新偵測代理"
+
+msgid "Netdata 保持 HTTP，需由 nginx 在同源 HTTPS 页面下提供 /netdata/ 反代。"
+msgstr "Netdata 保持 HTTP，需由 nginx 在同源 HTTPS 頁面下提供 /netdata/ 反代。"
+
+msgid "原因：%s"
+msgstr "原因：%s"
+
+msgid "反代 HTTP"
+msgstr "反代 HTTP"
+
+msgid "反向代理提示：%s"
+msgstr "反向代理提示：%s"
+
+msgid "请检查 nginx 配置。"
+msgstr "請檢查 nginx 設定。"
+
+msgid "低内存自动保护"
+msgstr "低記憶體自動保護"
+
+msgid "设备内存小于 256MB 时自动限制历史时长、采集间隔与 charts.d 采集，避免 OOM；关闭后完全按下方参数应用。"
+msgstr "裝置記憶體小於 256MB 時自動限制歷史時長、採集間隔與 charts.d 採集，避免 OOM；關閉後完全按下方的參數套用。"
+
+msgid "低内存保护（%s）：已自动调整 %s；可在功能设置中关闭自动保护。"
+msgstr "低記憶體保護（%s）：已自動調整 %s；可在功能設定中關閉自動保護。"
+
+msgid "低内存模式（%s）：已采用较小的历史数据与采集配置。"
+msgstr "低記憶體模式（%s）：已採用較小的歷史資料與採集設定。"
+
+msgid "监听"
+msgstr "監聽"
+
+msgid "内存档位"
+msgstr "記憶體檔位"
+
+msgid "标准"
+msgstr "標準"
+
+msgid "收起信息面板"
+msgstr "收起資訊面板"
+
+msgid "展开信息面板"
+msgstr "展開資訊面板"
+
+msgid "仪表板加载较慢或已被浏览器拦截。"
+msgstr "儀表板載入較慢或已被瀏覽器攔截。"
+
+msgid "反向代理已就绪，正在自动重试一次…"
+msgstr "反向代理已就緒，正在自動重試一次…"
+
+msgid "已自动重试一次，仪表板仍加载较慢或已被浏览器拦截。"
+msgstr "已自動重試一次，儀表板仍載入較慢或已被瀏覽器攔截。"

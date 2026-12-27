@@ -43,6 +43,11 @@ function formatHost() {
 }
 
 function buildUrl(st, port) {
+	// Reverse-proxy mode: the iframe stays on the LuCI origin (/netdata/),
+	// so an HTTPS LuCI page never requests insecure HTTP subresources.
+	if (st.embed_proxy === '1')
+		return (st.proxy_ready === '1' && port !== '0') ? '/netdata/' : null;
+
 	if (st.ssl === '1')
 		return 'https://' + formatHost() + ':' + port + '/';
 
@@ -52,12 +57,22 @@ function buildUrl(st, port) {
 	return 'http://' + formatHost() + ':' + port + '/';
 }
 
-function directUrl(port) {
+function directUrl(st, port) {
+	if (st.embed_proxy === '1' && st.proxy_ready === '1')
+		return '/netdata/';
+
 	return 'http://' + formatHost() + ':' + port + '/';
 }
 
 function isHttps() {
 	return window.location.protocol === 'https:';
+}
+
+function connectionLabel(st) {
+	if (st.embed_proxy === '1')
+		return _('反代 HTTP');
+
+	return st.ssl === '1' ? 'HTTPS' : 'HTTP';
 }
 
 function note(text, kind) {
@@ -83,6 +98,13 @@ return view.extend({
 	_sig: null,
 	_root: null,
 	_timer: null,
+	_loadTimer: null,
+	_retryTimer: null,
+	_retryPending: false,
+	_autoRetried: false,
+	_failureHandled: false,
+	_waitingVisible: false,
+	_attempt: 0,
 
 	load: function() {
 		return Promise.all([
@@ -92,6 +114,20 @@ return view.extend({
 			var st = res[1] || {};
 			var scheme = (window.location.protocol === 'https:') ? 'https' : 'http';
 			var want = (scheme === 'https' && st.tls === '1');
+
+			// 反向代理模式下 Netdata 保持 HTTP，由 nginx 在同源 /netdata/ 提供 HTTPS 内嵌。
+			if (st.embed_proxy === '1') {
+				if (st.proxy_ready === '1')
+					return [ res[0], st ];
+
+				return fs.exec(CTL, [ 'ensure', scheme ]).then(function(r) {
+					var extra = parseStatus(r.stdout);
+					Object.keys(extra).forEach(function(k) { st[k] = extra[k]; });
+					return [ res[0], st ];
+				}, function() {
+					return [ res[0], st ];
+				});
+			}
 
 			if (want === (st.ssl === '1'))
 				return [ res[0], st ];
@@ -114,17 +150,32 @@ return view.extend({
 
 		this.status = st;
 
+		clearTimeout(this._loadTimer);
+		clearTimeout(this._retryTimer);
+		this._loadTimer = null;
+		this._retryTimer = null;
+		this._retryPending = false;
+		this._autoRetried = false;
+		this._failureHandled = false;
+		this._waitingVisible = false;
+		this._attempt = 0;
+
 		var known = (typeof st.running !== 'undefined');
 		var running = known && st.running === '1';
 		var port = st.port || getOpt('port', '19999');
 		var url = (port === '0') ? null : buildUrl(st, port);
 
 		this._url = url;
-		this._sig = (running ? '1' : '0') + '|' + (st.ssl || '0') + '|' + port;
+		this._sig = (running ? '1' : '0') + '|' + (st.ssl || '0') + '|' + port +
+			'|' + (st.embed_proxy || '0') + '|' + (st.proxy_ready || '0');
 
 		var httpsNote = E([]);
 
-		if (running && st.ssl === '1' && st.tls !== '1')
+		if (st.embed_proxy === '1' && st.proxy_ready !== '1')
+			httpsNote = note(_('反向代理未就绪：%s').format(st.proxy_error || _('请检查 nginx 配置。')), 'error');
+		else if (st.embed_proxy === '1' && st.proxy_error)
+			httpsNote = note(_('反向代理提示：%s').format(st.proxy_error), 'error');
+		else if (running && st.ssl === '1' && st.tls !== '1')
 			httpsNote = note(_('检测到 HTTPS 配置，但当前 Netdata 构建可能不支持 TLS。'), 'error');
 
 		var actions = [];
@@ -143,15 +194,24 @@ return view.extend({
 			actions.push(actionButton(_('停止'), '■', ui.createHandlerFn(this, 'stopNetdata'), 'danger'));
 		}
 		else if (running && !url) {
-			actions.push(actionButton(_('启用 HTTPS'), '🔒', ui.createHandlerFn(this, 'enableHttps'), 'primary'));
-			actions.push(E('a', {
-				'class': 'nd-btn',
-				'href': directUrl(port),
-				'target': '_blank',
-				'rel': 'noopener'
-			}, [ E('span', { 'aria-hidden': 'true' }, '↗'), _('新窗口打开') ]));
-			actions.push(actionButton(_('重启'), '⟳', ui.createHandlerFn(this, 'restartNetdata')));
-			actions.push(actionButton(_('停止'), '■', ui.createHandlerFn(this, 'stopNetdata'), 'danger'));
+			if (st.embed_proxy === '1') {
+				actions.push(actionButton(_('重新检测代理'), '↻', ui.createHandlerFn(this, 'syncProxy'), 'primary'));
+				actions.push(E('a', {
+					'class': 'nd-btn',
+					'href': L.url('admin/status/netdata/config')
+				}, [ E('span', { 'aria-hidden': 'true' }, '⚙'), _('设置') ]));
+			}
+			else {
+				actions.push(actionButton(_('启用 HTTPS'), '🔒', ui.createHandlerFn(this, 'enableHttps'), 'primary'));
+				actions.push(E('a', {
+					'class': 'nd-btn',
+					'href': directUrl(st, port),
+					'target': '_blank',
+					'rel': 'noopener'
+				}, [ E('span', { 'aria-hidden': 'true' }, '↗'), _('新窗口打开') ]));
+				actions.push(actionButton(_('重启'), '⟳', ui.createHandlerFn(this, 'restartNetdata')));
+				actions.push(actionButton(_('停止'), '■', ui.createHandlerFn(this, 'stopNetdata'), 'danger'));
+			}
 		}
 		else if (known) {
 			actions.push(actionButton(_('启动 Netdata'), '▶', ui.createHandlerFn(this, 'startNetdata'), 'primary'));
@@ -177,17 +237,33 @@ return view.extend({
 			chip(_('端口'), port, 'nd-chip-port'),
 			chip(_('PID'), running ? (st.pid || '-') : '-', 'nd-chip-pid'),
 			chip(_('版本'), st.version || '-', 'nd-chip-version'),
-			chip(_('连接'), st.ssl === '1' ? 'HTTPS' : 'HTTP', 'nd-chip-tls'),
-			chip(_('开机自启'), st.enabled === '1' ? _('是') : _('否'), 'nd-chip-enabled')
+			chip(_('连接'), connectionLabel(st), 'nd-chip-tls'),
+			chip(_('监听'), st.bind || '-', 'nd-chip-bind'),
+			chip(_('开机自启'), st.enabled === '1' ? _('是') : _('否'), 'nd-chip-enabled'),
+			chip(_('内存档位'), memTierLabel(st.mem_tier), 'nd-chip-mem')
 		]);
 
-		var hero = E('div', { 'class': 'nd-hero' }, [
+		var infoCollapsed = false;
+		try {
+			infoCollapsed = window.sessionStorage.getItem('nd-info-collapsed') === '1';
+		}
+		catch (e) {}
+
+		var infoToggle = E('button', {
+			'class': 'nd-info-toggle',
+			'id': 'nd-info-toggle',
+			'title': infoCollapsed ? _('展开信息面板') : _('收起信息面板'),
+			'click': ui.createHandlerFn(this, 'toggleInfo')
+		}, infoCollapsed ? '▸' : '▾');
+
+		var hero = E('div', { 'class': 'nd-hero' + (infoCollapsed ? ' collapsed' : '') }, [
 			E('div', { 'class': 'nd-head' }, [
 				E('div', {}, [
 					E('div', { 'class': 'nd-title' }, [
 						E('span', { 'class': 'nd-logo' }, 'N'),
 						E('span', {}, 'Netdata'),
-						pill
+						pill,
+						infoToggle
 					]),
 					E('p', { 'class': 'nd-sub' }, _('实时性能监控 · 数据每秒更新'))
 				]),
@@ -206,46 +282,63 @@ return view.extend({
 		catch (e) {}
 
 		if (running && url && !(selfSigned && !forceEmbed)) {
-			body = E('div', { 'class': 'nd-body' }, [
-				E('div', {
-					'class': 'nd-frame-wrap',
-					'id': 'nd-frame-wrap'
-				}, [
-					E('iframe', {
-						'id': 'nd-frame',
-						'class': 'nd-frame',
-						'title': 'Netdata',
-						'src': url,
-						'style': 'height:70vh; min-height:420px',
-						'loading': 'eager',
-						'referrerpolicy': 'same-origin'
-					}),
-					E('div', { 'id': 'nd-loading', 'class': 'nd-loading' }, [
-						E('span', { 'class': 'nd-spinner' }),
-						_('正在加载 Netdata 仪表板…')
-					])
-				])
+			var frame = E('iframe', {
+				'id': 'nd-frame',
+				'class': 'nd-frame',
+				'title': 'Netdata',
+				'src': url,
+				'style': 'height:70vh; min-height:360px',
+				'loading': 'eager',
+				'referrerpolicy': 'same-origin'
+			});
+
+			var loading = E('div', { 'id': 'nd-loading', 'class': 'nd-loading' }, [
+				E('span', { 'class': 'nd-spinner' }),
+				E('span', { 'id': 'nd-loading-text' }, _('正在加载 Netdata 仪表板…'))
 			]);
 
-			setTimeout(function() {
-				var iframe = document.getElementById('nd-frame');
-				var loading = document.getElementById('nd-loading');
+			var slowNote = E('div', {
+				'id': 'nd-load-slow',
+				'class': 'nd-load-slow',
+				'style': 'display:none'
+			}, [
+				E('span', { 'id': 'nd-slow-text' }, _('仪表板加载较慢或已被浏览器拦截。')),
+				actionButton(_('重试'), '↻', ui.createHandlerFn(this, 'reloadFrame')),
+				E('a', {
+					'class': 'nd-btn',
+					'href': url,
+					'target': '_blank',
+					'rel': 'noopener'
+				}, [ E('span', { 'aria-hidden': 'true' }, '↗'), _('新窗口打开') ])
+			]);
 
-				if (iframe) {
-					iframe.addEventListener('load', function() {
-						if (loading)
-							loading.style.display = 'none';
-						fitFrame(iframe);
-					});
-					fitFrame(iframe);
+			body = E('div', { 'class': 'nd-body' }, [
+				E('div', { 'class': 'nd-frame-wrap', 'id': 'nd-frame-wrap' }, [ frame, loading ]),
+				slowNote
+			]);
+
+			// Bind before insertion: the local /netdata/ reverse proxy can
+			// finish in <30ms, and a late listener would miss the load event
+			// and leave the spinner up forever.
+			frame.addEventListener('load', function() {
+				onFrameLoad(view, frame);
+			});
+			frame.addEventListener('error', function() {
+				handleFrameFailure(view);
+			});
+
+			// Same-origin probe for the "already loaded" race; cross-origin
+			// access throws and is intentionally ignored.
+			setTimeout(function() {
+				try {
+					if (frame.contentDocument && frame.contentDocument.readyState === 'complete')
+						onFrameLoad(view, frame);
 				}
+				catch (e) {}
+				fitFrame(frame);
 			}, 30);
 
-			window.addEventListener('resize', function() {
-				var iframe = document.getElementById('nd-frame');
-				if (iframe)
-					fitFrame(iframe);
-			});
+			armLoadTimeout(view);
 		}
 		else if (running && url) {
 			body = selfSignedState(this, st, url, port);
@@ -275,8 +368,10 @@ return view.extend({
 				view._timer = null;
 				return;
 			}
+			if (document.hidden)
+				return;
 			view.refresh();
-		}, 10000);
+		}, 15000);
 
 		return root;
 	},
@@ -291,7 +386,8 @@ return view.extend({
 		return fetchStatus().then(function(st) {
 			var running = st.running === '1';
 			var port = st.port || getOpt('port', '19999');
-			var sig = (running ? '1' : '0') + '|' + (st.ssl || '0') + '|' + port;
+			var sig = (running ? '1' : '0') + '|' + (st.ssl || '0') + '|' + port +
+				'|' + (st.embed_proxy || '0') + '|' + (st.proxy_ready || '0');
 
 			if (sig !== view._sig && view._root && document.body.contains(view._root)) {
 				window.location.reload();
@@ -335,16 +431,8 @@ return view.extend({
 			ui.addNotification(null, E('p', msg), res.code === 0 ? 'info' : 'error');
 
 			if (res.code === 0 && view._url) {
-				setTimeout(function() {
-					var iframe = document.getElementById('nd-frame');
-					var loading = document.getElementById('nd-loading');
-
-					if (iframe) {
-						if (loading)
-							loading.style.display = '';
-						iframe.src = view._url + (view._url.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now();
-					}
-				}, 600);
+				view._autoRetried = false;
+				setTimeout(function() { reloadFrameUrl(view); }, 600);
 			}
 		}).catch(function(e) {
 			ui.addNotification(null, E('p', e.message), 'error');
@@ -358,6 +446,23 @@ return view.extend({
 		catch (e) {}
 
 		window.location.reload();
+	},
+
+	syncProxy: function() {
+		return fs.exec(CTL, [ 'ensure', 'https' ]).then(function(res) {
+			var st = parseStatus(res.stdout);
+			var ok = st.proxy_ready === '1';
+			var msg = ok ? _('反向代理已就绪，正在重新加载…')
+				: (st.proxy_error ? _('反向代理未就绪：%s').format(st.proxy_error)
+				                  : _('反向代理未就绪，请检查 nginx 配置。'));
+
+			ui.addNotification(null, E('p', msg), ok ? 'info' : 'error');
+
+			if (ok)
+				setTimeout(function() { window.location.reload(); }, 700);
+		}).catch(function(e) {
+			ui.addNotification(null, E('p', e.message), 'error');
+		});
 	},
 
 	enableHttps: function() {
@@ -374,16 +479,33 @@ return view.extend({
 	},
 
 	reloadFrame: function() {
-		var iframe = document.getElementById('nd-frame');
-		var loading = document.getElementById('nd-loading');
+		this._autoRetried = false;
+		reloadFrameUrl(this);
+		return this.refresh();
+	},
 
-		if (iframe && this._url) {
-			if (loading)
-				loading.style.display = '';
-			iframe.src = this._url + (this._url.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now();
+	toggleInfo: function() {
+		var hero = document.querySelector('.nd-hero');
+
+		if (!hero)
+			return;
+
+		var collapsed = hero.classList.toggle('collapsed');
+		var btn = document.getElementById('nd-info-toggle');
+
+		if (btn) {
+			btn.textContent = collapsed ? '▸' : '▾';
+			btn.title = collapsed ? _('展开信息面板') : _('收起信息面板');
 		}
 
-		return this.refresh();
+		try {
+			window.sessionStorage.setItem('nd-info-collapsed', collapsed ? '1' : '0');
+		}
+		catch (e) {}
+
+		var iframe = document.getElementById('nd-frame');
+		if (iframe)
+			setTimeout(function() { fitFrame(iframe); }, 30);
 	},
 
 	toggleFullscreen: function() {
@@ -407,6 +529,243 @@ function chip(label, value, id) {
 		label + ' ',
 		E('b', {}, value)
 	]);
+}
+
+function memTierLabel(tier) {
+	switch (tier) {
+		case 'tiny': return '≤64MB';
+		case 'small': return '≤128MB';
+		case 'medium': return '≤256MB';
+		default: return _('标准');
+	}
+}
+
+function showLoading() {
+	var el = document.getElementById('nd-loading');
+	if (el)
+		el.style.display = '';
+}
+
+function hideLoading() {
+	var el = document.getElementById('nd-loading');
+	if (el)
+		el.style.display = 'none';
+}
+
+function showSlowNote() {
+	var el = document.getElementById('nd-load-slow');
+	if (el)
+		el.style.display = '';
+}
+
+function hideSlowNote() {
+	var el = document.getElementById('nd-load-slow');
+	if (el)
+		el.style.display = 'none';
+}
+
+function setLoadText(text) {
+	var el = document.getElementById('nd-loading-text');
+	if (el)
+		el.textContent = text;
+}
+
+function setSlowText(text) {
+	var el = document.getElementById('nd-slow-text');
+	if (el)
+		el.textContent = text;
+}
+
+function proxyIsReady(view) {
+	var st = view.status || {};
+	return st.embed_proxy === '1' && st.proxy_ready === '1';
+}
+
+// An nginx 404/502/504 error page still fires the iframe "load" event, so
+// the spinner would disappear and the user would only see a bare error page.
+// Detect it through the document title to treat it as a handshake failure.
+function frameErrorTitle(frame) {
+	try {
+		var doc = frame.contentDocument;
+		if (!doc)
+			return null;
+
+		var title = (doc.title || '').trim();
+		if (/^(40\d|502|503|504)\b|Bad Gateway|Service Unavailable|Gateway Time-?out|Not Found|Internal Server Error/i.test(title))
+			return title;
+	}
+	catch (e) {}
+	return null;
+}
+
+function onFrameLoad(view, frame) {
+	if (proxyIsReady(view) && frameErrorTitle(frame)) {
+		handleFrameFailure(view);
+		return;
+	}
+
+	settleFrameLoad(view, frame);
+}
+
+function armLoadTimeout(view) {
+	clearTimeout(view._loadTimer);
+	view._loadTimer = setTimeout(function() {
+		view._loadTimer = null;
+		handleFrameFailure(view);
+	}, 12000);
+}
+
+function settleFrameLoad(view, frame) {
+	clearTimeout(view._loadTimer);
+	clearTimeout(view._retryTimer);
+	view._loadTimer = null;
+	view._retryTimer = null;
+	view._retryPending = false;
+	hideLoading();
+	hideSlowNote();
+	fitFrame(frame);
+}
+
+// Auto-retry the dashboard once when the reverse proxy is ready but the
+// iframe handshake failed: one ensure call re-syncs the nginx location and
+// backend probe, then the iframe is reloaded. Any failure afterwards falls
+// back to the manual Retry / Open-in-new-window note, so rpcd is never
+// polled in a loop while the backend is really down.
+function handleFrameFailure(view) {
+	clearTimeout(view._loadTimer);
+	view._loadTimer = null;
+
+	if (!document.getElementById('nd-frame') || view._retryPending || view._failureHandled)
+		return;
+
+	if (document.hidden) {
+		// Hidden tabs throttle iframe loads; wait until the page is visible
+		// again instead of spending the single retry while nobody can see it.
+		if (view._waitingVisible)
+			return;
+
+		view._waitingVisible = true;
+		hideSlowNote();
+		showLoading();
+		var onVisible = function() {
+			document.removeEventListener('visibilitychange', onVisible);
+			view._waitingVisible = false;
+
+			if (document.hidden || !document.getElementById('nd-frame'))
+				return;
+
+			var frame = document.getElementById('nd-frame');
+			var complete = false;
+
+			try {
+				complete = !!(frame && frame.contentDocument &&
+					frame.contentDocument.readyState === 'complete');
+			}
+			catch (e) {}
+
+			if (complete) {
+				onFrameLoad(view, frame);
+				return;
+			}
+
+			if (!view._failureHandled && !view._retryPending)
+				armLoadTimeout(view);
+		};
+		document.addEventListener('visibilitychange', onVisible);
+		return;
+	}
+
+	var st = view.status || {};
+	if (st.embed_proxy !== '1' || view._autoRetried) {
+		view._failureHandled = true;
+		showFrameFailure(view, st);
+		return;
+	}
+
+	// Consume the single retry up front so a failing ensure cannot loop.
+	view._failureHandled = true;
+	view._retryPending = true;
+	view._autoRetried = true;
+
+	var attempt = view._attempt;
+	if (st.proxy_ready === '1')
+		setLoadText(_('反向代理已就绪，正在自动重试一次…'));
+	showLoading();
+	hideSlowNote();
+
+	// Watchdog: if rpcd hangs, fall back to the manual note instead of
+	// leaving the spinner up forever.
+	clearTimeout(view._retryTimer);
+	view._retryTimer = setTimeout(function() {
+		view._retryTimer = null;
+		if (view._attempt === attempt && view._retryPending)
+			showFrameFailure(view, view.status || {});
+	}, 6000);
+
+	fs.exec(CTL, [ 'ensure', 'https' ]).then(function(res) {
+		clearTimeout(view._retryTimer);
+		view._retryTimer = null;
+
+		if (view._attempt !== attempt || !view._retryPending)
+			return;
+
+		var fresh = parseStatus(res && res.stdout ? res.stdout : '');
+		if (Object.keys(fresh).length)
+			view.status = fresh;
+
+		if (fresh.proxy_ready === '1' && !fresh.proxy_error)
+			autoReloadFrame(view);
+		else
+			showFrameFailure(view, fresh);
+	}, function() {
+		clearTimeout(view._retryTimer);
+		view._retryTimer = null;
+
+		if (view._attempt !== attempt || !view._retryPending)
+			return;
+		showFrameFailure(view, view.status || {});
+	});
+}
+
+function autoReloadFrame(view) {
+	clearTimeout(view._retryTimer);
+	view._retryTimer = setTimeout(function() {
+		view._retryTimer = null;
+		view._retryPending = false;
+		if (!document.getElementById('nd-frame'))
+			return;
+		reloadFrameUrl(view);
+	}, 500);
+}
+
+function showFrameFailure(view, st) {
+	view._retryPending = false;
+	clearTimeout(view._retryTimer);
+	view._retryTimer = null;
+	hideLoading();
+	setSlowText(st.embed_proxy === '1' && st.proxy_ready === '1' && view._autoRetried
+		? _('已自动重试一次，仪表板仍加载较慢或已被浏览器拦截。')
+		: _('仪表板加载较慢或已被浏览器拦截。'));
+	showSlowNote();
+}
+
+function reloadFrameUrl(view) {
+	var frame = document.getElementById('nd-frame');
+
+	if (!frame || !view._url)
+		return;
+
+	view._attempt = (view._attempt || 0) + 1;
+	view._failureHandled = false;
+	view._waitingVisible = false;
+	clearTimeout(view._retryTimer);
+	view._retryTimer = null;
+	view._retryPending = false;
+	setLoadText(_('正在加载 Netdata 仪表板…'));
+	showLoading();
+	hideSlowNote();
+	armLoadTimeout(view);
+	frame.src = view._url + (view._url.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now();
 }
 
 function setChip(id, label, value) {
@@ -442,8 +801,10 @@ function updateStatusDom(st, running) {
 	setChip('nd-chip-port', _('端口'), st.port || '-');
 	setChip('nd-chip-pid', _('PID'), running ? (st.pid || '-') : '-');
 	setChip('nd-chip-version', _('版本'), st.version || '-');
-	setChip('nd-chip-tls', _('连接'), st.ssl === '1' ? 'HTTPS' : 'HTTP');
+	setChip('nd-chip-tls', _('连接'), connectionLabel(st));
+	setChip('nd-chip-bind', _('监听'), st.bind || '-');
 	setChip('nd-chip-enabled', _('开机自启'), st.enabled === '1' ? _('是') : _('否'));
+	setChip('nd-chip-mem', _('内存档位'), memTierLabel(st.mem_tier));
 }
 
 function selfSignedState(view, st, url, port) {
@@ -480,6 +841,26 @@ function emptyState(view, st, known, running, url, port) {
 		actions.push(actionButton(_('重试'), '↻', ui.createHandlerFn(view, 'reloadPage'), 'primary'));
 	}
 	else if (running && !url) {
+		if (st.embed_proxy === '1') {
+			icon = '⚠';
+			title = _('反向代理未就绪');
+			text = _('Netdata 保持 HTTP，需由 nginx 在同源 HTTPS 页面下提供 /netdata/ 反代。') +
+				(st.proxy_error ? ' ' + _('原因：%s').format(st.proxy_error) : '');
+			actions.push(actionButton(_('重新检测代理'), '↻', ui.createHandlerFn(view, 'syncProxy'), 'primary'));
+			actions.push(E('a', {
+				'class': 'nd-btn',
+				'href': L.url('admin/status/netdata/config')
+			}, [ E('span', { 'aria-hidden': 'true' }, '⚙'), _('设置') ]));
+			return E('div', { 'class': 'nd-body' }, [
+				E('div', { 'class': 'nd-empty' }, [
+					E('div', { 'class': 'nd-empty-icon' }, icon),
+					E('h4', {}, title),
+					E('p', {}, text),
+					E('div', { 'class': 'nd-actions' }, actions)
+				])
+			]);
+		}
+
 		icon = '🔒';
 		title = _('HTTPS 下无法内嵌仪表板');
 
@@ -497,7 +878,7 @@ function emptyState(view, st, known, running, url, port) {
 
 		actions.push(E('a', {
 			'class': 'nd-btn',
-			'href': directUrl(port),
+			'href': directUrl(st, port),
 			'target': '_blank',
 			'rel': 'noopener'
 		}, [ E('span', { 'aria-hidden': 'true' }, '↗'), _('新窗口打开') ]));
@@ -530,7 +911,7 @@ function fitFrame(iframe) {
 		return;
 
 	var rect = iframe.getBoundingClientRect();
-	var height = Math.max(420, window.innerHeight - rect.top - 16);
+	var height = Math.max(360, window.innerHeight - rect.top - 10);
 
 	iframe.style.height = height + 'px';
 }
@@ -539,4 +920,10 @@ document.addEventListener('fullscreenchange', function() {
 	var iframe = document.getElementById('nd-frame');
 	if (iframe)
 		setTimeout(function() { fitFrame(iframe); }, 50);
+});
+
+window.addEventListener('resize', function() {
+	var iframe = document.getElementById('nd-frame');
+	if (iframe)
+		fitFrame(iframe);
 });

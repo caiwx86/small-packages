@@ -224,3 +224,81 @@ msgstr ""
 
 msgid "Grant UCI and service control access for netdata"
 msgstr ""
+
+msgid "HTTPS 下通过 nginx 反代内嵌"
+msgstr ""
+
+msgid "开启后 Netdata 保持 HTTP，由 nginx 在同源 HTTPS 页面下提供 /netdata/ 反向代理，避免浏览器拦截混合内容。需使用 nginx 作为 LuCI 前端，并在 server 中包含 /etc/nginx/conf.d/*.locations。建议将监听地址设为仅本机。"
+msgstr ""
+
+msgid "反向代理未就绪"
+msgstr ""
+
+msgid "反向代理未就绪：%s"
+msgstr ""
+
+msgid "反向代理未就绪，请检查 nginx 配置。"
+msgstr ""
+
+msgid "反向代理已就绪。"
+msgstr ""
+
+msgid "反向代理已就绪，正在重新加载…"
+msgstr ""
+
+msgid "反向代理已就绪：/netdata/ → http://127.0.0.1:%s/（Netdata 保持 HTTP，HTTPS 页面可直接同源内嵌）。"
+msgstr ""
+
+msgid "重新检测代理"
+msgstr ""
+
+msgid "Netdata 保持 HTTP，需由 nginx 在同源 HTTPS 页面下提供 /netdata/ 反代。"
+msgstr ""
+
+msgid "原因：%s"
+msgstr ""
+
+msgid "请检查 nginx 配置。"
+msgstr ""
+
+msgid "反代 HTTP"
+msgstr ""
+
+msgid "反向代理提示：%s"
+msgstr ""
+
+msgid "低内存自动保护"
+msgstr ""
+
+msgid "设备内存小于 256MB 时自动限制历史时长、采集间隔与 charts.d 采集，避免 OOM；关闭后完全按下方参数应用。"
+msgstr ""
+
+msgid "低内存保护（%s）：已自动调整 %s；可在功能设置中关闭自动保护。"
+msgstr ""
+
+msgid "低内存模式（%s）：已采用较小的历史数据与采集配置。"
+msgstr ""
+
+msgid "监听"
+msgstr ""
+
+msgid "内存档位"
+msgstr ""
+
+msgid "标准"
+msgstr ""
+
+msgid "收起信息面板"
+msgstr ""
+
+msgid "展开信息面板"
+msgstr ""
+
+msgid "仪表板加载较慢或已被浏览器拦截。"
+msgstr ""
+
+msgid "反向代理已就绪，正在自动重试一次…"
+msgstr ""
+
+msgid "已自动重试一次，仪表板仍加载较慢或已被浏览器拦截。"
+msgstr ""
