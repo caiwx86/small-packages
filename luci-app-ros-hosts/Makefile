@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ros-hosts
 PKG_VERSION:=1.0
-PKG_RELEASE:=6
+PKG_RELEASE:=8
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -19,10 +19,13 @@ define Package/luci-app-ros-hosts/description
 	Merge hostnames from MikroTik RouterOS DHCP leases, umdns mDNS
 	announcements and manual MAC mappings into OpenWrt /etc/ethers so LuCI
 	host hints display names for Windows, random-MAC and static-IP clients on
-	a side-router setup. Manual names are mirrored to /etc/ros_hosts.backup and
-	registered as sysupgrade keep files, so they survive firmware upgrades and
-	are restored automatically when the package is reinstalled. Pure shell
-	backend + JavaScript LuCI views, no Lua, OpenWrt 24.10 and 25.12.
+	a side-router setup. Unnamed devices are identified offline from a local
+	full IEEE OUI dictionary and tagged as MAC-identified; offline devices
+	without an IP are hidden by default. Manual names are mirrored to
+	/etc/ros_hosts.backup and registered as sysupgrade keep files, so they
+	survive firmware upgrades and are restored automatically when the package
+	is reinstalled. Pure shell backend + JavaScript LuCI views, no Lua,
+	OpenWrt 24.10 and 25.12.
 endef
 
 define Package/luci-app-ros-hosts/conffiles
@@ -41,6 +44,10 @@ define Package/luci-app-ros-hosts/install
 	$(INSTALL_BIN) ./files/usr/bin/ros_hosts_setname $(1)/usr/bin/ros_hosts_setname
 	$(INSTALL_BIN) ./files/usr/bin/umdns-boot-check.sh $(1)/usr/bin/umdns-boot-check.sh
 	$(INSTALL_BIN) ./files/usr/bin/ros_hosts_persist.sh $(1)/usr/bin/ros_hosts_persist.sh
+	$(INSTALL_BIN) ./files/usr/bin/ros_hosts_oui.sh $(1)/usr/bin/ros_hosts_oui.sh
+
+	$(INSTALL_DIR) $(1)/usr/share/ros_hosts
+	$(INSTALL_DATA) ./files/usr/share/ros_hosts/oui.db $(1)/usr/share/ros_hosts/oui.db
 
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/luci-app-ros-hosts $(1)/lib/upgrade/keep.d/luci-app-ros-hosts

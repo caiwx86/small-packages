@@ -15,7 +15,9 @@ Internet ── [RouterOS 主路由 10.0.10.1 / DHCP] ── LAN
 
 ## 特性
 
-- **多源合并**：RouterOS API 租约 `host-name` / `comment`、umdns mDNS 名称、手工命名，优先级 `手工命名 > ROS host-name > mDNS > ROS comment`。
+- **多源合并**：RouterOS API 租约 `host-name` / `comment`、umdns mDNS 名称、手工命名、本地 OUI 词典，优先级 `手工命名 > ROS host-name > mDNS > ROS comment > MAC 词典识别`。
+- **MAC 词典识别**：未知设备按 MAC 前 3 字节（OUI）查本地词典得到厂商标签，名称带 `[MAC]` 标注、来源显示「MAC 识别」，不会冒充设备真实上报的主机名；内置全量 IEEE OUI 精简词典（开箱即用），并支持自定义词典与完整 IEEE `oui.txt`。
+- **隐藏离线设备**：默认只显示有 IP 的在线设备（无 IP 的不写入 `/etc/ethers` 与设备下拉框）；手工命名仍保存在 UCI 与升级备份中，设备上线后自动恢复显示。可在页面关闭该选项以显示所有已知 MAC。
 - **过滤伪名**：自动丢弃 MAC 式名称、纯十六进制串、反 DNS 式 `10-0-10-6`、UUID 噪音等无可读信息的名字。
 - **手工命名**：LuCI 页面可按已发现设备的 IP / MAC 下拉选择，输入设备名或机型备注（支持中文、空格），立即生效。
 - **同步日志与手动同步**：记录每轮来源计数与 `+ 新增 / ~ 改名 / - 移除` diff，可随时手动触发同步。
@@ -41,13 +43,13 @@ Internet ── [RouterOS 主路由 10.0.10.1 / DHCP] ── LAN
 
 ```sh
 make package/luci-app-ros-hosts/compile V=s
-# 产物通常位于 bin/packages/<arch>/base/luci-app-ros-hosts_1.0-6_all.ipk
+# 产物通常位于 bin/packages/<arch>/base/luci-app-ros-hosts_1.0-8_all.ipk
 ```
 
 ### 2. 安装并启用
 
 ```sh
-opkg install luci-app-ros-hosts_1.0-6_all.ipk
+opkg install luci-app-ros-hosts_1.0-8_all.ipk
 /etc/init.d/ros_hosts enable
 /etc/init.d/ros_hosts start
 ```
@@ -81,6 +83,9 @@ opkg install luci-app-ros-hosts_1.0-6_all.ipk
 | `ros_password` | 空 | API 密码 |
 | `interval` | `5` | 同步间隔（分钟） |
 | `use_mdns` | `1` | 是否合并 umdns 名称 |
+| `use_oui` | `1` | 是否按 MAC 词典识别未知设备 |
+| `oui_tag` | `[MAC]` | MAC 识别名称的标注前缀（可自定义） |
+| `show_online_only` | `1` | 仅显示在线（有 IP）设备；设为 `0` 则显示所有已知 MAC |
 | `extra_hosts` | 空 | 手工命名，多行 `MAC 名称` |
 | `extra_hosts_seen` | 自动生成 | 命名状态哨兵，请勿手动删除 |
 
@@ -91,6 +96,47 @@ opkg install luci-app-ros-hosts_1.0-6_all.ipk
 /usr/bin/ros_hosts_setname --delete C0:49:43:1D:4E:4D
 /usr/bin/ros_hosts_setname --list
 ```
+
+## MAC 厂商词典与设备识别
+
+没有 DHCP 主机名、也不广播 mDNS 的设备，可以按 MAC 前 3 字节（IEEE OUI）查本地词典得到厂商标签。全过程离线，不联网、不查询外部 API。
+
+**「特殊标注」体现在三处**，避免把推测出来的厂商名当成设备真实上报的主机名：
+
+1. 写入 `/etc/ethers` 的名称带可配置前缀，默认 `[MAC]`，格式 `[MAC]<厂商>-<MAC后4位>`，例如 `[MAC]Xiaomi-B68A`、`[MAC]Lumi-D026`。
+2. 设备清单 `/tmp/ros_hosts.devices` 的来源字段为 `oui`，LuCI 下拉框显示「MAC 识别」。
+3. 优先级最低：手工命名、ROS 租约名、mDNS、租约 comment 任一存在时都不会使用词典结果；用户给该 MAC 手工命名后标注名称立即被替换，删除手工命名后自动恢复。
+
+本地管理地址（随机 MAC，IEEE 不分配 OUI）无法查到厂商，标注为 `Local`，例如 `[MAC]Local-EF70`。
+
+### 词典来源
+
+按以下顺序加载，**后面的覆盖前面的同名 OUI**：
+
+| 来源 | 路径 | 说明 |
+|---|---|---|
+| 内置 | `/usr/share/ros_hosts/oui.db` | 插件自带全量 IEEE MA-L OUI 精简词典（短厂商标签，开箱即用；含常见消费/物联网厂商优先映射） |
+| IEEE 完整数据 | `/etc/ros_hosts.oui.txt` | 可选；直接放 IEEE 官方 `oui.txt`（`00-00-00 (hex) Vendor` 格式）即自动解析 |
+| 自定义 | `/etc/ros_hosts.oui` | 优先级最高；可在 LuCI 页面「MAC 厂商词典」文本框直接编辑 |
+
+自定义词典每行 `OUI|厂商标签`，OUI 可写 `54EF44`、`54:EF:44` 或 `54-EF-44`；`#` 开头为注释，非法行自动忽略：
+
+```
+# 我的词典
+54EF44|绿米 Lumi 网关
+C04943|中兴 ZTE
+```
+
+页面点击「保存词典并重新识别」会写入 `/etc/ros_hosts.oui`、重建缓存并立即同步。也可命令行操作：
+
+```sh
+/usr/bin/ros_hosts_oui.sh --status          # 各来源与总条数
+/usr/bin/ros_hosts_oui.sh --vendors         # 查看合并后的 OUI|厂商
+printf '54EF44|绿米 网关\n' | /usr/bin/ros_hosts_oui.sh --set
+printf '54:EF:44:85:D0:26\n' | /usr/bin/ros_hosts_oui.sh --lookup
+```
+
+状态栏「MAC 识别: N 台（词典 M 条，标注 [MAC]）」可确认生效情况；日志 `sources:` 行含 `oui=N`。**识别结果是生成物**，不写入 `extra_hosts`、也不进入升级备份，系统升级后由同一份词典重新生成。
 
 ## 系统升级后保持自定义命名
 
@@ -110,7 +156,7 @@ opkg install luci-app-ros-hosts_1.0-6_all.ipk
 sysupgrade -k openwrt-xxx-sysupgrade.bin
 
 # 升级后重新安装 ipk：
-opkg install luci-app-ros-hosts_1.0-6_all.ipk
+opkg install luci-app-ros-hosts_1.0-8_all.ipk
 /etc/init.d/ros_hosts enable && /etc/init.d/ros_hosts start
 ```
 
@@ -132,18 +178,20 @@ opkg install luci-app-ros-hosts_1.0-6_all.ipk
 | `/usr/bin/ros_hosts_sync --daemon 5` | 守护模式（由 procd 拉起） |
 | `/usr/bin/ros_hosts_api.sh HOST PORT USER PASS` | 直接查询 ROS API，输出 `MAC\|IP\|HOSTNAME\|COMMENT` |
 | `/usr/bin/ros_hosts_persist.sh --check\|--install\|--uninstall\|--status` | 命名备份、升级保留条目与状态 |
+| `/usr/bin/ros_hosts_oui.sh --load\|--status\|--lookup\|--get\|--set\|--vendors` | 本地 OUI 词典加载、查询与编辑 |
 | `/usr/bin/umdns-boot-check.sh --check\|--wait=60\|--install\|--uninstall` | umdns 开机自检与自愈 |
 
 后端动作通过 rpcd 脚本插件暴露为 ubus 对象 `ros_hosts`（LuCI 页面即通过它调用）：
 
 | 方法 | 说明 |
 |---|---|
-| `status` | 同步状态、设备数、命名数、umdns 与升级保护状态 |
+| `status` | 同步状态、设备数、命名数、umdns、升级保护与 MAC 识别统计 |
 | `sync` | 触发一次同步 |
 | `inventory` | 设备清单（用于命名下拉框） |
 | `names` / `setname` / `delname` | 手工命名读写 |
 | `log_data` / `log_clear` | 日志读取与清空 |
 | `umdns_status` | umdns 启用/运行状态 |
+| `oui_get` / `oui_set` | 读取 / 保存自定义 OUI 词典（保存后立即同步） |
 
 ```sh
 ubus call ros_hosts status
@@ -156,6 +204,9 @@ ubus call ros_hosts setname '{"mac":"C0:49:43:1D:4E:4D","name":"客厅 NAS"}'
 |---|---|
 | `/etc/ethers` | LuCI host hints 读取的 `MAC 名称` 列表 |
 | `/etc/ros_hosts.backup` | 手工命名的升级保留副本 |
+| `/etc/ros_hosts.oui` | 自定义 OUI 词典（页面可编辑） |
+| `/etc/ros_hosts.oui.txt` | 可选 IEEE 完整 OUI 数据 |
+| `/tmp/ros_hosts.oui.cache` | 合并后的归一化词典缓存 `OUI\|厂商` |
 | `/tmp/ros_hosts.log` | 同步日志（滚动 300 行） |
 | `/tmp/ros_hosts.state` | 上次同步时间与条目数 |
 | `/tmp/ros_hosts.devices` | 设备清单（MAC/IP/名称/来源） |
@@ -170,12 +221,15 @@ ubus call ros_hosts setname '{"mac":"C0:49:43:1D:4E:4D","name":"客厅 NAS"}'
 | ROS 连不上 | 检查 8728 端口、`ros_password`、`/ip/service/print`；API 超时会快速失败并保留现有 `/etc/ethers` |
 | mDNS 名称缺失 | `/usr/bin/umdns-boot-check.sh --check`；确认 `ubus list umdns` 与 `umdns.@umdns[-1].network` 含 `lan` |
 | 命名没生效 | `ros_hosts_setname --list` 与 `/etc/ethers` 对照；页面「升级保护」是否为「已启用」 |
+| 未知设备没有 MAC 标注 | `ros_hosts_oui.sh --status` 看词典条数；确认 `use_oui=1`；`grep 'sources:' /tmp/ros_hosts.log` 看 `oui=` 计数；OUI 未收录时可在页面自定义词典补一行 |
 
 ## 已知限制
 
 - 静态 IP 且既不上报 DHCP 租约、也不广播 mDNS 的设备，只能通过页面手工命名。
 - 休眠中的手机/物联网设备可能不回应 mDNS 查询，名称会在设备唤醒后随下一轮同步出现。
 - 中兴 Mesh 等设备会广播 MAC 式伪名，已被过滤，如需显示请手工命名。
+- 本地管理地址（随机/私有 MAC）没有 IEEE 厂商分配，词典只能标注为 `Local`；内置全量 IEEE MA-L 词典已覆盖绝大多数正式分配 OUI，个别未收录或需中文备注的厂商可在自定义词典补充。
+- MAC 词典结果只是厂商标签，不是设备主机名；`[MAC]` 标注即为区分二者，请勿把它当作设备型号。
 - `ssh` 通道为备用方案，需主路由开启 SSH 并配置密钥；推荐始终使用 `api`。
 
 ## 目录结构
@@ -189,8 +243,10 @@ files/usr/bin/ros_hosts_api.sh             纯 shell RouterOS API 客户端
 files/usr/bin/ros_hosts_sync               多源合并与 /etc/ethers 生成
 files/usr/bin/ros_hosts_setname            手工命名
 files/usr/bin/ros_hosts_persist.sh         升级保留与命名自愈
+files/usr/bin/ros_hosts_oui.sh             本地 OUI 词典加载与查询
 files/usr/bin/umdns-boot-check.sh          umdns 开机自检
 files/usr/libexec/rpcd/ros_hosts           rpcd 脚本插件（ubus 对象）
+files/usr/share/ros_hosts/oui.db           内置 OUI 词典
 files/usr/share/luci/menu.d/*.json         LuCI 菜单
 files/usr/share/rpcd/acl.d/*.json          ACL 授权
 htdocs/luci-static/resources/view/ros_hosts/  JS 视图（overview / log）

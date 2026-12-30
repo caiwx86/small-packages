@@ -4,7 +4,7 @@
 		"read": {
 			"uci": [ "ros_hosts" ],
 			"ubus": {
-				"ros_hosts": [ "status", "inventory", "names", "log_data", "umdns_status" ],
+				"ros_hosts": [ "status", "inventory", "names", "log_data", "umdns_status", "oui_get" ],
 				"umdns": [ "hosts" ]
 			}
 		},
@@ -12,7 +12,7 @@
 			"uci": [ "ros_hosts" ],
 			"ubus": {
 				"uci": [ "add", "set", "delete", "order" ],
-				"ros_hosts": [ "sync", "setname", "delname", "log_clear" ]
+				"ros_hosts": [ "sync", "setname", "delname", "log_clear", "oui_set" ]
 			}
 		}
 	}

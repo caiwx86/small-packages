@@ -4,8 +4,12 @@
 # hint, so Windows DHCP clients, Apple random-MAC devices and static-IP devices
 # get readable names on a side-router OpenWrt.
 #
-# Priority (first match wins): extra_hosts > ROS host-name > mDNS > ROS comment.
+# Priority (first match wins): extra_hosts > ROS host-name > mDNS > ROS comment
+#   > local OUI dictionary (tagged names, inventory source "oui").
 # Unnamed/pathological names (e.g. "ZTE:74:6f:88:c4:cf:fd") are discarded.
+# With show_online_only=1 (default), devices without a valid IP are hidden
+# from both the device inventory and /etc/ethers; their manual names remain
+# saved in UCI /etc/ros_hosts.backup and reappear once the device is online.
 #
 # Modes:
 #   (default)          sync and write /tmp/ros_hosts.log + /tmp/ros_hosts.devices
@@ -135,6 +139,7 @@ build_ip2mac() (
 		}'
 		ip neigh show 2>/dev/null | awk '
 		{
+			if ($0 ~ / (FAILED|INCOMPLETE)/) next
 			ip = $1; mac = ""
 			for (i = 2; i <= NF; i++) {
 				if ($i == "lladdr" && i < NF) { mac = toupper($(i + 1)); break }
@@ -214,11 +219,13 @@ fetch_leases() (
 # Write a merged device inventory (MAC|IP|NAME|SOURCE) sorted by IP.
 # Combines ROS leases, /etc/ethers, ARP neighbors and umdns announcements.
 build_inventory() (
-	local raw="$1" tdir="$2" use_mdns="$3"
+	local raw="$1" tdir="$2" use_mdns="$3" outag="$4" online_only="$5"
 	: > "$tdir/inv"
 	if [ -f "$ETHERS" ]; then
-		awk '{ mac=toupper($1); name=$0; sub(/^[^ \t]+[ \t]+/, "", name);
-		       gsub(/^[ \t]+|[ \t]+$/, "", name); if (name != "") print mac "||" name "|ethers" }' "$ETHERS" >> "$tdir/inv"
+		awk -v outag="$outag" '{ mac=toupper($1); name=$0; sub(/^[^ \t]+[ \t]+/, "", name);
+		       gsub(/^[ \t]+|[ \t]+$/, "", name);
+		       src = ((outag != "" && index(name, outag) == 1) || name ~ /^\[[A-Za-z0-9_-]*\]/) ? "oui" : "ethers";
+		       if (name != "") print mac "||" name "|" src }' "$ETHERS" >> "$tdir/inv"
 	fi
 	printf '%s\n' "$raw" | awk -F'|' '
 		function clean(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
@@ -232,6 +239,7 @@ build_inventory() (
 		}' >> "$tdir/inv"
 	ip neigh show 2>/dev/null | awk '
 		{
+			if ($0 ~ / (FAILED|INCOMPLETE)/) next
 			ip = $1; mac = ""
 			for (i = 2; i <= NF; i++) {
 				if ($i == "lladdr" && i < NF) { mac = toupper($(i + 1)); break }
@@ -251,7 +259,7 @@ build_inventory() (
 		if (mac == "" && ip != "") mac = m[ip]
 		if (mac == "" || mac == "00:00:00:00:00:00") next
 		print mac "|" ip "|" name "|" src
-	}' "$tdir/inv" "$tdir/inv" | awk -F'|' '
+	}' "$tdir/inv" "$tdir/inv" | awk -F'|' -v outag="$outag" -v online_only="$online_only" '
 	function all_hex(s) {
 		if (s == "") return 0
 		gsub(/[0-9a-f]/, "", s)
@@ -283,7 +291,7 @@ build_inventory() (
 		if (mac == "00:00:5E:00:01:33" || mac == "FA:9A:39:62:DF:34") next
 		if (bad_name(name)) { name = ""; src = "" }
 		if (ip != "" && inv_ip[mac] == "") inv_ip[mac] = ip
-		rank = (src == "ethers" ? 5 : src == "ros" ? 4 : src == "mdns" ? 3 : src == "comment" ? 2 : 1)
+		rank = (src == "ethers" ? 5 : src == "ros" ? 4 : src == "mdns" ? 3 : src == "comment" ? 2 : src == "oui" ? 1 : 0)
 		if (name != "" && rank >= inv_rank[mac]) {
 			inv_name[mac] = name; inv_rank[mac] = rank; inv_src[mac] = src
 		}
@@ -292,6 +300,8 @@ build_inventory() (
 	END {
 		for (m in inv_mac) {
 			ip = inv_ip[m]; name = inv_name[m]; src = inv_src[m]
+			# Hide offline devices (no usable IPv4 from leases, ARP or mDNS).
+			if (online_only == "1" && (ip !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ || ip == "0.0.0.0")) continue
 			split(ip, p, ".")
 			ord = (p[1] + 0) * 16777216 + (p[2] + 0) * 65536 + (p[3] + 0) * 256 + (p[4] + 0)
 			# Zero-padded IP first so plain BusyBox sort (no -t/-k) orders by IP
@@ -301,9 +311,9 @@ build_inventory() (
 )
 
 write_inventory() (
-	local raw="$1" tdir="$2" use_mdns="$3" tmp
+	local raw="$1" tdir="$2" use_mdns="$3" outag="$4" online_only="$5" tmp
 	tmp="${DEVICES}.tmp.$$"
-	build_inventory "$raw" "$tdir" "$use_mdns" > "$tmp" || { rm -f "$tmp"; return 1; }
+	build_inventory "$raw" "$tdir" "$use_mdns" "$outag" "$online_only" > "$tmp" || { rm -f "$tmp"; return 1; }
 	mv -f "$tmp" "$DEVICES"
 )
 
@@ -346,6 +356,31 @@ log_diff() (
 	END { if (n > 60) printf "... 另有 %d 条变更未逐条列出\n", n - 60 }'
 )
 
+# Identify unnamed devices from the local OUI dictionary. Names are tagged so
+# they can never be mistaken for a hostname the device actually reported.
+build_oui_names() (
+	local tdir="$1" tag="$2"
+	/usr/bin/ros_hosts_oui.sh --load >/dev/null 2>&1
+	# OUI is a pure fallback: use it for every known MAC that has no name from
+	# a higher-priority source. Deciding from the inventory alone would lag one
+	# sync behind (it is built before ethers is written) and flap when a manual
+	# name is removed.
+	awk '{ print $1 }' "$tdir/1_extra" "$tdir/post_filter" | sort -u > "$tdir/real_macs"
+	awk -F'|' 'NR==FNR { real[$1] = 1; next } !real[$1] { print $1 }' \
+		"$tdir/real_macs" "$DEVICES" 2>/dev/null | sort -u |
+		/usr/bin/ros_hosts_oui.sh --lookup |
+		awk -F'|' -v tag="$tag" '
+		{
+			mac = toupper($1); v = $2
+			gsub(/[ \t]/, "-", v)
+			v = substr(v, 1, 16)
+			c = mac
+			gsub(/[-:.]/, "", c)
+			tail = substr(c, length(c) - 3)
+			if (v != "") print mac, tag v "-" tail
+		}'
+)
+
 do_sync() (
 	# mkdir is an atomic lock that never aborts the shell (BusyBox ash treats a
 	# failed "set -C" redirection as fatal). The lock directory holds the owner
@@ -375,8 +410,8 @@ do_sync() (
 	}
 	trap cleanup EXIT
 
-	local enabled use_mdns extra raw merged tmp count msg
-	local e_n r_n m_n c_n pre_n post_n diff_lines
+	local enabled use_mdns use_oui oui_tag online_only extra raw merged tmp count msg
+	local e_n r_n m_n c_n o_n pre_n post_n off_n pre_hidden kept diff_lines
 	enabled=$(uci -q get "$CONFIG.general.enabled")
 	if [ "$enabled" != "1" ]; then
 		msg="disabled, skipped"
@@ -395,9 +430,15 @@ do_sync() (
 	raw=$(fetch_leases)
 	use_mdns=$(uci -q get "$CONFIG.general.use_mdns")
 	: "${use_mdns:=1}"
+	use_oui=$(uci -q get "$CONFIG.general.use_oui")
+	: "${use_oui:=1}"
+	oui_tag=$(uci -q get "$CONFIG.general.oui_tag")
+	: "${oui_tag:=[MAC]}"
+	online_only=$(uci -q get "$CONFIG.general.show_online_only")
+	: "${online_only:=1}"
 
 	tdir=$(mktemp -d /tmp/ros_hosts.XXXXXX) || { log "cannot create temp dir"; return 1; }
-	write_inventory "$raw" "$tdir" "$use_mdns"
+	write_inventory "$raw" "$tdir" "$use_mdns" "$oui_tag" "$online_only"
 
 	if [ -z "$raw" ]; then
 		msg="no leases from RouterOS; keeping existing $ETHERS"
@@ -436,10 +477,33 @@ do_sync() (
 	cat "$tdir/pre_filter" | filter_names > "$tdir/post_filter"
 	post_n=$(wc -l < "$tdir/post_filter" | tr -d ' ')
 
+	# Source 5 (lowest priority): local OUI dictionary for devices without a
+	# real name. Names carry a visible tag; the inventory marks source "oui".
+	if [ "$use_oui" = "1" ] && [ -x /usr/bin/ros_hosts_oui.sh ]; then
+		build_oui_names "$tdir" "$oui_tag" > "$tdir/5_oui"
+	else
+		: > "$tdir/5_oui"
+	fi
+	o_n=$(wc -l < "$tdir/5_oui" | tr -d ' ')
+
 	merged=$( {
 		cat "$tdir/1_extra"
 		cat "$tdir/post_filter"
+		cat "$tdir/5_oui"
 	} | awk '!seen[$1]++' )
+
+	# Hide devices without an IP (offline). The inventory $DEVICES already
+	# contains only MACs with a valid IPv4, so the same filter applies to
+	# /etc/ethers and to LuCI's host hints. Saved manual names are untouched.
+	off_n=0
+	if [ "$online_only" = "1" ] && [ -f "$DEVICES" ]; then
+		pre_hidden=$(printf '%s\n' "$merged" | grep -c .)
+		merged=$(printf '%s\n' "$merged" | awk -F'[| \t]' '
+			NR==FNR { on[toupper($1)] = 1; next }
+			toupper($1) in on' "$DEVICES" -)
+		kept=$(printf '%s\n' "$merged" | grep -c .)
+		off_n=$((pre_hidden - kept))
+	fi
 	if [ -z "$merged" ]; then
 		msg="no valid MAC/hostname pairs parsed"
 		echo "$msg"
@@ -465,13 +529,40 @@ EOF
 	printf '%s\n' "$merged" > "$tmp" || { log "cannot write $tmp"; return 1; }
 	mv -f "$tmp" "$ETHERS" || { log "cannot replace $ETHERS"; return 1; }
 
+	# The inventory is generated before ethers is written. Patch the tagged
+	# rows so the LuCI device list shows MAC-identified names on the same sync
+	# instead of one interval later, without repeating the mDNS query.
+	if [ -f "$DEVICES" ]; then
+		tmp="${DEVICES}.tmp.$$"
+		awk -F'|' -v tag="$oui_tag" -v online_only="$online_only" '
+		NR==FNR {
+			mac = $0; sub(/[ \t].*$/, "", mac)
+			name = $0; sub(/^[^ \t]+[ \t]+/, "", name)
+			if (mac != "" && index(name, tag) == 1) n[mac] = name
+			em[mac] = name
+			next
+		}
+		{
+			if ($1 in n) print $1 "|" $2 "|" n[$1] "|oui"
+			else if ($4 == "oui") print $1 "|" $2 "||oui"
+			else print
+			seen[$1] = 1
+		}
+		END {
+			# When offline devices are visible, include manual names for MACs
+			# that had no IP and therefore were absent from the inventory.
+			if (online_only != "1")
+				for (m in em) if (!(m in seen)) print m "||" em[m] "|ethers"
+		}' "$ETHERS" "$DEVICES" > "$tmp" && mv -f "$tmp" "$DEVICES"
+	fi
+
 	count=$(printf '%s\n' "$merged" | grep -c .)
 	echo "last=$(date '+%Y-%m-%d %H:%M:%S')" > "$STATE"
 	echo "count=$count" >> "$STATE"
 	msg="synced $count hostnames into $ETHERS"
 	echo "$msg"
 	log "$msg"
-	log "sources: extra=$e_n ros=$r_n mdns=$m_n comment=$c_n, dropped_opaque=$((pre_n - post_n))"
+	log "sources: extra=$e_n ros=$r_n mdns=$m_n comment=$c_n oui=$o_n, dropped_opaque=$((pre_n - post_n)), hidden_offline=$off_n"
 	diff_lines=$(log_diff "$tdir/old_ethers" "$ETHERS" "$tdir/mac2ip")
 	if [ -n "$diff_lines" ]; then
 		printf '%s\n' "$diff_lines" | while IFS= read -r dl; do
@@ -507,7 +598,11 @@ case "$1" in
 			tdir=$(mktemp -d /tmp/ros_hosts.XXXXXX)
 			use_mdns=$(uci -q get "$CONFIG.general.use_mdns")
 			: "${use_mdns:=1}"
-			build_inventory "" "$tdir" "$use_mdns"
+			oui_tag=$(uci -q get "$CONFIG.general.oui_tag")
+			: "${oui_tag:=[MAC]}"
+			online_only=$(uci -q get "$CONFIG.general.show_online_only")
+			: "${online_only:=1}"
+			build_inventory "" "$tdir" "$use_mdns" "$oui_tag" "$online_only"
 			rm -rf "$tdir"
 		fi
 		;;

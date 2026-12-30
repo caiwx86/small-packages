@@ -46,6 +46,23 @@ add_state() {
 	done < "$STATE"
 }
 
+add_oui_status() {
+	local n=0 t=0 tag
+	tag=$(uci -q get ros_hosts.general.oui_tag 2>/dev/null)
+	: "${tag:=[MAC]}"
+	# Count from /etc/ethers (the final result) rather than from the inventory,
+	# which is built before ethers is written and would lag one sync behind.
+	[ -f /etc/ethers ] && n=$(awk -v tag="$tag" '
+		(index($2, tag) == 1 || $2 ~ /^\[[A-Za-z0-9_-]*\]/) { c++ }
+		END { print c+0 }' /etc/ethers 2>/dev/null)
+	[ -f /tmp/ros_hosts.oui.cache ] && t=$(wc -l < /tmp/ros_hosts.oui.cache | tr -d ' ')
+	case "$t" in ''|*[!0-9]*) t=0 ;; esac
+	case "$n" in ''|*[!0-9]*) n=0 ;; esac
+	json_add_int count "$n"
+	json_add_int dict "$t"
+	json_add_string tag "$tag"
+}
+
 add_persist_status() {
 	local n=0
 	[ -f /etc/ros_hosts.backup ] && n=$(grep -c . /etc/ros_hosts.backup 2>/dev/null)
@@ -74,24 +91,27 @@ list_methods() {
 	json_add_object log_data; json_close_object
 	json_add_object log_clear; json_close_object
 	json_add_object umdns_status; json_close_object
+	json_add_object oui_get; json_close_object
+	json_add_object oui_set; json_add_string text "String"; json_close_object
 	json_dump
 }
 
 call_method() {
-	local method="$1" input mac name output ok rc line tmp emac ename
+	local method="$1" input mac name text output ok rc line tmp emac ename
 	input=$(cat)
 	if [ -n "$input" ]; then
 		json_load "$input" 2>/dev/null || json_init
 	else
 		json_init
 	fi
-	json_get_vars mac name
+	json_get_vars mac name text
 
 	case "$method" in
 		status)
 			json_init
 			json_add_boolean ok 1
 			json_add_string enabled "$(uci -q get ros_hosts.general.enabled)"
+			json_add_boolean online_only "$( [ "$(uci -q get ros_hosts.general.show_online_only)" != "0" ] && echo 1 || echo 0 )"
 			add_state
 			json_add_int device_count "$( [ -f "$DEVICES" ] && wc -l < "$DEVICES" | tr -d ' ' || echo 0 )"
 			json_add_int named_count "$( "$SETNAME" --list 2>/dev/null | grep -c . )"
@@ -100,6 +120,9 @@ call_method() {
 			json_close_object
 			json_add_object persist
 			add_persist_status
+			json_close_object
+			json_add_object oui
+			add_oui_status
 			json_close_object
 			json_dump
 			;;
@@ -202,6 +225,24 @@ call_method() {
 			json_init
 			json_add_boolean ok 1
 			add_umdns_status
+			json_dump
+			;;
+		oui_get)
+			json_init
+			json_add_boolean ok 1
+			json_add_string text "$( [ -f /etc/ros_hosts.oui ] && cat /etc/ros_hosts.oui )"
+			json_dump
+			;;
+		oui_set)
+			output=$(printf '%s' "$text" | /usr/bin/ros_hosts_oui.sh --set 2>&1)
+			rc=$?
+			if [ "$rc" -eq 0 ]; then
+				output="$output; $("$SYNC" 2>&1)"
+			fi
+			json_init
+			json_add_boolean ok "$([ "$rc" -eq 0 ] && echo 1 || echo 0)"
+			json_add_string output "$output"
+			add_state
 			json_dump
 			;;
 		*)

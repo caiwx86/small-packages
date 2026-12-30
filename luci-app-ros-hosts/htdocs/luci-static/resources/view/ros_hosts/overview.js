@@ -10,6 +10,8 @@ const callInventory = rpc.declare({ object: 'ros_hosts', method: 'inventory', ex
 const callNames = rpc.declare({ object: 'ros_hosts', method: 'names', expect: { '': {} } });
 const callSetname = rpc.declare({ object: 'ros_hosts', method: 'setname', params: ['mac', 'name'], expect: { '': {} } });
 const callDelname = rpc.declare({ object: 'ros_hosts', method: 'delname', params: ['mac'], expect: { '': {} } });
+const callOuiGet = rpc.declare({ object: 'ros_hosts', method: 'oui_get', expect: { '': {} } });
+const callOuiSet = rpc.declare({ object: 'ros_hosts', method: 'oui_set', params: ['text'], expect: { '': {} } });
 
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/i;
 
@@ -32,14 +34,14 @@ function fmtDevice(d) {
 	const parts = [];
 	if (d.ip) parts.push(d.ip);
 	if (d.mac) parts.push(d.mac);
-	if (d.name) parts.push(d.name + ' (' + d.source + ')');
-	else parts.push('未命名 (' + d.source + ')');
+	if (d.name) parts.push(d.name + ' (' + (d.source === 'oui' ? 'MAC 识别' : d.source) + ')');
+	else parts.push('未命名 (' + (d.source || '-') + ')');
 	return parts.join(' · ');
 }
 
 return view.extend({
 	load() {
-		return Promise.all([uci.load('ros_hosts'), callStatus(), callInventory(), callNames()]);
+		return Promise.all([uci.load('ros_hosts'), callStatus(), callInventory(), callNames(), callOuiGet()]);
 	},
 
 	render(initial) {
@@ -70,6 +72,8 @@ return view.extend({
 				E('p', { 'style': 'opacity:.8;margin:6px 0' },
 					'优先级高于 RouterOS 租约与 mDNS；适合静态 IP、不发 DHCP/mDNS 的设备，或给设备写机型备注。支持中文与空格。'),
 				E('p', { 'style': 'opacity:.8;margin:6px 0' },
+					'默认仅显示在线（有 IP）设备；离线设备的已保存命名仍保留在 UCI 与升级备份中，重新上线后自动显示。'),
+				E('p', { 'style': 'opacity:.8;margin:6px 0' },
 					'命名会自动备份到 /etc/ros_hosts.backup 并加入 sysupgrade 保留列表；系统升级后重新安装本插件即会自动恢复，无需重新命名。'),
 				E('div', { 'style': 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0' }, [
 					E('label', {}, '筛选: '),
@@ -86,6 +90,26 @@ return view.extend({
 				E('div', { 'id': 'ros-name-msg', 'style': 'margin:6px 0;display:none' }),
 				E('h4', { 'style': 'margin:14px 0 6px' }, '已手工命名'),
 				E('div', { 'id': 'ros-named-list' })
+			]);
+		};
+
+		/* ---------- MAC 厂商词典 ---------- */
+		s = m.section(form.NamedSection, '_oui');
+		s.anonymous = true;
+		s.render = function() {
+			return E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, 'MAC 厂商词典（本地离线识别）'),
+				E('p', { 'style': 'opacity:.8;margin:6px 0' },
+					'未知设备按 MAC 前 3 字节（OUI）查本地词典得到厂商标签；识别名称带 [MAC] 标注，设备来源显示「MAC 识别」，优先级低于手工命名与设备真实上报的主机名，不会冒充真实主机名。'),
+				E('p', { 'style': 'opacity:.8;margin:6px 0' },
+					'本地管理地址（随机 MAC）无 IEEE 厂商分配，标注为 Local。词典来源：内置 /usr/share/ros_hosts/oui.db、可选完整 IEEE 文件 /etc/ros_hosts.oui.txt、以及下方自定义词典（优先级最高）。'),
+				E('textarea', { 'id': 'ros-oui-text', 'rows': '8', 'class': 'cbi-input-textarea',
+					'style': 'width:100%;min-height:150px;font-family:monospace',
+					'placeholder': '# 格式：OUI|厂商标签\n54EF44|绿米 Lumi 网关\nC04943|中兴 ZTE' }),
+				E('div', { 'style': 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0' }, [
+					makeButton('ros-btn-oui-save', '保存词典并重新识别', 'cbi-button cbi-button-positive'),
+					E('span', { 'id': 'ros-oui-msg', 'style': 'display:none' })
+				])
 			]);
 		};
 
@@ -114,6 +138,14 @@ return view.extend({
 		o.default = '5';
 		o = s.option(form.Flag, 'use_mdns', '合并 umdns mDNS 名称');
 		o.default = o.enabled;
+		o = s.option(form.Flag, 'use_oui', '按 MAC 词典识别未知设备');
+		o.default = o.enabled;
+		o = s.option(form.Value, 'oui_tag', 'MAC 识别名称标注');
+		o.default = '[MAC]';
+		o.rmempty = false;
+		o = s.option(form.Flag, 'show_online_only', '仅显示在线（有 IP）设备');
+		o.description = '隐藏无 IP 的离线设备，不写入 /etc/ethers 与设备选择列表；手工命名仍会保留，设备上线后自动恢复显示。';
+		o.default = o.enabled;
 
 		// Save config first, then apply immediately so changes take effect at once.
 		const originalSave = m.save.bind(m);
@@ -136,11 +168,13 @@ return view.extend({
 			if (!box || !st) return;
 			const umdns = st.umdns || {};
 			const persist = st.persist || {};
+			const oui = st.oui || {};
 			const items = [
 				'上次同步: ' + (st.last || '从未'),
 				'写入名称: ' + (st.count || 0) + ' 条',
-				'发现设备: ' + (st.device_count || 0) + ' 台',
+				'在线设备: ' + (st.device_count || 0) + ' 台',
 				'手工命名: ' + (st.named_count || 0) + ' 条',
+				'MAC 识别: ' + (oui.count || 0) + ' 台（词典 ' + (oui.dict || 0) + ' 条，标注 ' + (oui.tag || '[MAC]') + '）',
 				'umdns: ' + ((umdns.enabled && umdns.running) ? '运行中（' + (umdns.network || 'lan') + '）' : '异常'),
 				'升级保护: ' + ((persist.keep_d || persist.sysupgrade_conf) ?
 					'已启用（备份 ' + (persist.backup_count || 0) + ' 条）' : '未启用')
@@ -252,6 +286,18 @@ return view.extend({
 			});
 		}
 
+		function doOuiSave() {
+			const msg = nodes.querySelector('#ros-oui-msg');
+			const text = nodes.querySelector('#ros-oui-text').value || '';
+			showMessage(msg, '正在保存词典并重新识别…', true);
+			callOuiSet(text).then(function(res) {
+				showMessage(msg, (res && res.ok) ? ('已保存: ' + (res.output || '')) : ('保存失败: ' + (res && res.error)), res && res.ok);
+				return refresh();
+			}, function(err) {
+				showMessage(msg, '保存失败: ' + err, false);
+			});
+		}
+
 		function doDelname(mac) {
 			const msg = nodes.querySelector('#ros-name-msg');
 			showMessage(msg, '正在删除…', true);
@@ -270,6 +316,8 @@ return view.extend({
 			nodes.querySelector('#ros-btn-delname').addEventListener('click', function() {
 				doDelname(nodes.querySelector('#ros-device').value);
 			});
+			nodes.querySelector('#ros-btn-oui-save').addEventListener('click', doOuiSave);
+			nodes.querySelector('#ros-oui-text').value = (initial[4] && initial[4].text) || '';
 			nodes.querySelector('#ros-filter').addEventListener('input', fillDeviceSelect);
 			nodes.querySelector('#ros-device').addEventListener('change', syncNameInput);
 
