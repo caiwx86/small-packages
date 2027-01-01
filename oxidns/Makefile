@@ -36,7 +36,9 @@ define Package/oxidns
   CATEGORY:=Network
   SUBMENU:=DNS
   TITLE:=OxiDNS - High-performance DNS Engine
-  DEPENDS:=
+  # 需要系统时区数据（/usr/share/zoneinfo）：cron 插件按 IANA 时区名解析，
+  # 缺少 tzdata 会导致插件初始化失败、进程无法启动
+  DEPENDS:=+zoneinfo-core +zoneinfo-asia
   URL:=https://github.com/svenshi/oxidns
 endef
 

@@ -15,3 +15,9 @@
 ## 链接
 
 https://github.com/svenshi/oxidns.git
+
+## 依赖
+
+- 运行时依赖 OpenWrt 时区数据包 `zoneinfo-core`、`zoneinfo-asia`。
+  OxiDNS 通过 `jiff` 解析 IANA 时区名（如 `Asia/Shanghai`），缺了时区数据会导致
+  cron 插件解析调度失败、进程无法启动；包已声明依赖，安装时会自动拉取。
