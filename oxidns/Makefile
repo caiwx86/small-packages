@@ -117,10 +117,17 @@ define Package/oxidns/install
 
 	$(INSTALL_DIR) $(1)/etc/oxidns
 	$(INSTALL_CONF) ./files/config.yaml $(1)/etc/oxidns/config.yaml
+	# custom_rules 是 oxidns 运行时写入学习成果的目录（learned_*.txt），安装时仅创建
+	$(INSTALL_DIR) $(1)/etc/oxidns/custom_rules
 
 	if [ -d ./files/seed ]; then \
 		$(CP) ./files/seed/. $(1)/; \
 	fi
+
+	# sysupgrade 升级时保留用户自定义规则（sysupgrade 自动读取 /lib/upgrade/keep.d/*）
+	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
+	echo "/etc/oxidns/custom_rules/learned_proxy.txt" > $(1)/lib/upgrade/keep.d/oxidns
+	echo "/etc/oxidns/custom_rules/learned_direct.txt" >> $(1)/lib/upgrade/keep.d/oxidns
 endef
 
 define Package/oxidns-webui/install

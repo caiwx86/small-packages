@@ -61,14 +61,21 @@ function serviceRunning(status) {
 	return !!(status && status.service_status && status.service_status.running);
 }
 
-function renderRow(label, value, id) {
-	var attrs = { 'class': 'td left' };
-	if (id)
-		attrs.id = id;
+function statusBadge(text, good) {
+	return E('span', {
+		'class': good ? 'label success' : 'label warning'
+	}, text);
+}
 
-	return E('div', { 'class': 'tr' }, [
-		E('div', { 'class': 'td left', 'style': 'width: 240px' }, label),
-		E('div', attrs, valueOrDash(value))
+function renderRow(label, value, id) {
+	// Wrap the value in an unclassed div: the theme centers it vertically
+	// against the control height, keeping label and value on one line. The
+	// refresh id stays on the wrapper so poll updates keep the centering.
+	return E('div', { 'class': 'cbi-value' }, [
+		E('div', { 'class': 'cbi-value-title' }, label),
+		E('div', { 'class': 'cbi-value-field' }, [
+			E('div', { 'id': id || null }, valueOrDash(value))
+		])
 	]);
 }
 
@@ -76,6 +83,20 @@ function setText(id, value) {
 	var node = document.getElementById(id);
 	if (node)
 		node.textContent = valueOrDash(value);
+}
+
+function setNode(id, node) {
+	var target = document.getElementById(id);
+	if (!target)
+		return;
+
+	while (target.firstChild)
+		target.removeChild(target.firstChild);
+
+	if (node && node.nodeType)
+		target.appendChild(node);
+	else
+		target.textContent = valueOrDash(node);
 }
 
 function refreshStatus() {
@@ -88,7 +109,7 @@ function refreshStatus() {
 		setText('oxidns-core-bundle', core.bundle);
 		setText('oxidns-core-target', core.target);
 		setText('oxidns-core-binary', core.binary_path);
-		setText('oxidns-core-service', serviceRunning(statusState) ? _('Running') : _('Stopped'));
+		setNode('oxidns-core-service', serviceRunning(statusState) ? statusBadge(_('Running'), true) : statusBadge(_('Stopped'), false));
 		refreshActionButtons();
 	});
 }
@@ -154,9 +175,9 @@ function renderCoreError(result) {
 		children.push(errorDetailLine(_('Stage'), coreErrorStageLabel(result.stage)));
 	children.push(errorDetailLine(_('Reason'), message));
 	if (detail)
-		children.push(errorDetailLine(_('Details'), detail, 'small'));
+		children.push(errorDetailLine(_('Details'), detail, 'cbi-value-description'));
 	if (result && result.code)
-		children.push(errorDetailLine(_('Error code'), result.code, 'small'));
+		children.push(errorDetailLine(_('Error code'), result.code, 'cbi-value-description'));
 
 	return E('div', {}, children);
 }
@@ -187,24 +208,10 @@ function scrollProgressLog(logNode) {
 }
 
 function showCoreProgressModal(label) {
-	var statusNode = E('p', { 'id': 'oxidns-core-progress-status' }, label);
+	var statusNode = E('p', { 'id': 'oxidns-core-progress-status', 'class': 'spinning' }, label);
 	var logNode = E('pre', {
 		'id': 'oxidns-core-progress-log',
-		'style': [
-			'box-sizing: border-box',
-			'width: 100%',
-			'min-height: 18em',
-			'max-height: 44vh',
-			'overflow: auto',
-			'padding: 1em',
-			'border: 1px solid #ccc',
-			'background: #111',
-			'color: #eee',
-			'white-space: pre-wrap',
-			'font-family: monospace',
-			'font-size: 12px',
-			'line-height: 1.45'
-		].join(';')
+		'style': 'box-sizing: border-box; width: 100%; min-height: 12em; max-height: 44vh; overflow: auto;'
 	}, _('Waiting for command output...'));
 	var resultNode = E('div', { 'id': 'oxidns-core-progress-result' });
 	var closeButton = E('button', {
@@ -218,10 +225,10 @@ function showCoreProgressModal(label) {
 
 	ui.showModal(_('OxiDNS'), [
 		statusNode,
-		E('div', { 'class': 'cbi-value-title', 'style': 'margin-bottom: .35em;' }, _('Command output')),
+		E('div', { 'class': 'cbi-value-description', 'style': 'margin-bottom: .35em;' }, _('Command output')),
 		logNode,
 		resultNode,
-		E('div', { 'class': 'right', 'style': 'margin-top: 1em;' }, closeButton)
+		E('div', { 'class': 'right' }, closeButton)
 	]);
 
 	return {
@@ -233,8 +240,10 @@ function showCoreProgressModal(label) {
 }
 
 function setCoreProgressFinished(nodes, statusText, resultContent) {
-	if (nodes && nodes.status)
+	if (nodes && nodes.status) {
 		nodes.status.textContent = statusText;
+		nodes.status.classList.remove('spinning');
+	}
 	if (nodes && nodes.result)
 		replaceContent(nodes.result, resultContent);
 	if (nodes && nodes.closeButton) {
@@ -335,6 +344,19 @@ function checked(id) {
 	return !!(node && node.checked);
 }
 
+function removeOptionRow(id, label, description) {
+	return E('div', { 'class': 'cbi-value' }, [
+		E('label', { 'class': 'cbi-value-title', 'for': id }, label),
+		E('div', { 'class': 'cbi-value-field' }, [
+			E('input', {
+				'id': id,
+				'type': 'checkbox'
+			}),
+			E('div', { 'class': 'cbi-value-description' }, description)
+		])
+	]);
+}
+
 function handleRemove() {
 	return new Promise(function(resolve) {
 		var configPath = statusState.config_path || '-';
@@ -344,26 +366,8 @@ function handleRemove() {
 			E('p', {}, _('Remove the OxiDNS core binary and Web UI files.')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Configuration and working directory data are preserved unless selected below.')),
-			E('div', { 'class': 'cbi-section' }, [
-				E('label', { 'class': 'cbi-value' }, [
-					E('input', {
-						'id': 'oxidns-remove-config',
-						'type': 'checkbox',
-						'style': 'margin-right: .5em;'
-					}),
-					_('Delete configuration file'),
-					E('div', { 'class': 'cbi-value-description' }, configPath)
-				]),
-				E('label', { 'class': 'cbi-value' }, [
-					E('input', {
-						'id': 'oxidns-remove-workdir',
-						'type': 'checkbox',
-						'style': 'margin-right: .5em;'
-					}),
-					_('Delete working directory'),
-					E('div', { 'class': 'cbi-value-description' }, workingDir)
-				])
-			]),
+			removeOptionRow('oxidns-remove-config', _('Delete configuration file'), configPath),
+			removeOptionRow('oxidns-remove-workdir', _('Delete working directory'), workingDir),
 			E('div', { 'class': 'right' }, [
 				E('button', {
 					'class': 'btn cbi-button cbi-button-neutral',
@@ -373,7 +377,6 @@ function handleRemove() {
 						resolve();
 					}
 				}, _('Cancel')),
-				' ',
 				E('button', {
 					'class': 'btn cbi-button cbi-button-negative',
 					'click': function(ev) {
@@ -436,25 +439,22 @@ return view.extend({
 			renderRow(_('Bundle'), core.bundle, 'oxidns-core-bundle'),
 			renderRow(_('Target'), core.target, 'oxidns-core-target'),
 			renderRow(_('Binary path'), core.binary_path, 'oxidns-core-binary'),
-			renderRow(_('Service status'), serviceRunning(statusState) ? _('Running') : _('Stopped'), 'oxidns-core-service')
+			renderRow(_('Service status'), serviceRunning(statusState) ? statusBadge(_('Running'), true) : statusBadge(_('Stopped'), false), 'oxidns-core-service')
 		];
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('OxiDNS Core')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Install or repair the OxiDNS core binary. Runtime upgrades are handled by OxiDNS itself.')),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Core Status')),
-				E('div', { 'class': 'table cbi-section-table' }, rows)
-			]),
+			E('div', { 'class': 'cbi-section' },
+				[E('h3', {}, _('Core Status'))].concat(rows)),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Actions')),
 				E('div', { 'class': 'cbi-section-descr' },
 					_('LuCI can download the official OxiDNS release archive or install an uploaded .tar.gz archive or single oxidns binary. Future upgrades are handled by the OxiDNS core.')),
 				E('div', {
 					'id': 'oxidns-core-actions',
-					'class': 'cbi-button-row',
-					'style': 'display: flex; flex-wrap: wrap; gap: .5em;'
+					'class': 'button-row'
 				}, actionButtons(statusState))
 			])
 		]);

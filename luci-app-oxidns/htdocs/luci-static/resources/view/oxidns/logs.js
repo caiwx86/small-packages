@@ -75,13 +75,45 @@ function scrollLogToBottom() {
 		log.scrollTop = log.scrollHeight;
 }
 
+function lineClass(line) {
+	if (/\b(ERROR|FATAL|PANIC)\b/.test(line))
+		return 'color: var(--err, #e5534b)';
+	if (/\b(WARN|WARNING)\b/.test(line))
+		return 'color: var(--warn, #d29922)';
+	if (/\bDEBUG\b/.test(line))
+		return 'color: var(--text-3, #8b949e)';
+	return '';
+}
+
 function renderLines() {
 	var log = byId('oxidns-log-lines');
 	if (!log)
 		return;
 
+	var empty = byId('oxidns-log-empty');
 	var shouldFollow = state.followTail || isNearBottom(log);
-	log.textContent = state.lines.join('\n');
+
+	while (log.firstChild)
+		log.removeChild(log.firstChild);
+
+	if (!state.lines.length) {
+		if (empty)
+			empty.style.display = '';
+	} else {
+		if (empty)
+			empty.style.display = 'none';
+
+		for (var i = 0; i < state.lines.length; i++) {
+			var style = lineClass(state.lines[i]);
+			if (style)
+				log.appendChild(E('span', { 'style': style }, state.lines[i]));
+			else
+				log.appendChild(document.createTextNode(state.lines[i]));
+
+			if (i < state.lines.length - 1)
+				log.appendChild(document.createTextNode('\n'));
+		}
+	}
 
 	if (shouldFollow) {
 		state.followTail = true;
@@ -147,14 +179,19 @@ function clearLogs() {
 	renderLines();
 }
 
-function controlButton(label, handler, style) {
-	return E('button', {
+function controlButton(id, label, handler, style) {
+	var attrs = {
 		'class': 'btn cbi-button cbi-button-%s'.format(style || 'neutral'),
 		'click': function(ev) {
 			ev.preventDefault();
 			return handler();
 		}
-	}, label);
+	};
+
+	if (id)
+		attrs.id = id;
+
+	return E('button', attrs, label);
 }
 
 return view.extend({
@@ -181,28 +218,27 @@ return view.extend({
 			E('div', { 'class': 'cbi-map-descr' },
 				_('View recent OxiDNS entries from OpenWrt logread.')),
 			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Recent logs')),
 				E('div', {
-					'class': 'cbi-button-row',
-					'style': 'display: flex; flex-wrap: wrap; gap: .5em; margin-bottom: 1.5em;'
+					'class': 'button-row',
+					'style': 'justify-content: flex-start; margin: 0 0 .75rem;'
 				}, [
-					E('button', {
-						'id': 'oxidns-log-pause-toggle',
-						'class': 'btn cbi-button cbi-button-neutral',
-						'click': function(ev) {
-							ev.preventDefault();
-							return togglePaused();
-						}
-					}, _('Pause')),
-					controlButton(_('Refresh'), refreshLogs, 'action'),
-					controlButton(_('Clear'), clearLogs, 'negative')
+					controlButton('oxidns-log-pause-toggle', _('Pause'), togglePaused, 'neutral'),
+					controlButton(null, _('Refresh'), refreshLogs, 'action'),
+					controlButton(null, _('Clear'), clearLogs, 'neutral')
 				]),
+				E('div', {
+					'id': 'oxidns-log-empty',
+					'class': 'cbi-value-description',
+					'style': 'display: none; margin-bottom: .5rem;'
+				}, _('No log entries found.')),
 				E('pre', {
 					'id': 'oxidns-log-lines',
 					'scroll': function(ev) {
 						state.followTail = isNearBottom(ev.target);
 					},
-					'style': 'min-height: 560px; max-height: 72vh; overflow: auto; margin-top: .25em; padding: 1em; background: #111; color: #ddd; white-space: pre-wrap; overflow-wrap: anywhere;'
-				}, state.lines.join('\n'))
+					'style': 'box-sizing: border-box; height: 62vh; min-height: 18em; max-height: 44em; margin: 0; overflow: auto; overflow-wrap: anywhere;'
+				})
 			])
 		]);
 	},

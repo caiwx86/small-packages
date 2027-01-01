@@ -1,13 +1,21 @@
 # ==============================================================================
 # OxiDNS v4.4 —— 家庭网关 / 软路由 (10.0.10.2) DNS 策略
+# 基线：caiwx86/openwrt-oxidns files/config.yaml
 #
 # 核心职责：
-#   1) 国内域名 → 单路国内 UDP 上游（常规 1 次出站，超时/失败才启后备）
-#   2) 国外域名 → 单路 DoH（1.1.1.1），由 honk 的 WAN 挂钩透明走代理出网（常规 1 次出站）
+#   1) 国内域名 → 单路国内 UDP 上游（常规 1 次出站，超时/失败逐级降级）
+#   2) 国外域名 → 单路上游（常规 1 次出站，超时/失败才启后备）
 #   3) 广告/恶意域名 → 黑洞 (NXDOMAIN)
 #   4) 微软 NCSI 等连通性检测域名 → 强制走国内序列，避免误判"断网"
 #   5) HTTPS RR (qtype=65) / AAAA → 空应答，让浏览器回退 A
 #   6) 未分类域名 → 先问国内上游，按中国 ASN CIDR 判定归属，并学习为精确规则
+#
+# 本次变更（国内三级降级）：
+#   - 新增 cn_full_fallback：primary=cn_dns_fallback，secondary=forward_honk，
+#     threshold=1600ms；local_seq 改调 $cn_full_fallback。
+#     降级顺序：forward_cn(6053) → forward_cn_backup(223.5.5.5) → forward_honk(6953)。
+#   - unknown_seq 保持两级 cn_dns_fallback，其后的 $remote_dns_fallback 已含
+#     forward_honk，学习判定只依据国内上游应答，避免代理结果污染 learned_proxy。
 #
 # ==============================================================================
 
@@ -213,19 +221,19 @@ plugins:
       exps: []
 
   # 自学习结果持久化到 /etc/oxidns/rules/（每次判定只写一条 full: 规则，量极小）
-  # OpenWrt 升级要保留这些学习成果：把 /etc/oxidns/rules/learned_proxy.txt 与
-  # /etc/oxidns/rules/learned_direct.txt（或直接把 /etc/oxidns/rules/ 目录）
+  # OpenWrt 升级要保留这些学习成果：把 /etc/oxidns/custom_rules/learned_proxy.txt 与
+  # /etc/oxidns/custom_rules/learned_direct.txt（或直接把 /etc/oxidns/custom_rules/ 目录）
   # 加入 /etc/sysupgrade.conf，并用 sysupgrade -l | grep learned 验证。
   # 不要改到 /tmp：那是 tmpfs，重启即失，与跨升级保留的需求相反。
   - tag: learned_direct
     type: dynamic_domain_set
     args:
-      path: /etc/oxidns/rules/learned_direct.txt
+      path: /etc/oxidns/custom_rules/learned_direct.txt
 
   - tag: learned_proxy
     type: dynamic_domain_set
     args:
-      path: /etc/oxidns/rules/learned_proxy.txt
+      path: /etc/oxidns/custom_rules/learned_proxy.txt
 
   # 自学习执行器：只学 A 查询、NOERROR 且有应答的精确域名，异步写入不阻塞请求。
   # learn_proxy 的触发条件已在 unknown_seq 收窄为「国内上游明确给出非 CN 应答」，
@@ -391,20 +399,19 @@ plugins:
       always_standby: false
       short_circuit: false
 
-  # 国外主链路：单路 HTTPS DoH，由 honk 的 WAN 挂钩透明走代理出网，常规仅 1 次出站。
-  # Cloudflare 证书含 1.1.1.1 的 IP SAN，可直接用 IP 字面量，无需 bootstrap；
-  # 5s 容忍 DoH/TLS 握手与代理链路开销。
+  # 国外主链路：SmartDNS 的 6953 端口（udp://），常规仅 1 次出站。
+  # 注意：原注释误写为「单路 HTTPS DoH」，与实际 udp://127.0.0.1:6953 不符，已更正。
+  # 3s 容忍上游慢响应。
   - tag: forward_honk
     type: forward
     args:
       upstreams:
-        - tag: udp_smartdns
+        - tag: udp_smartdns_gfw
           addr: "udp://127.0.0.1:6953"
           idle_timeout: 30
           timeout: 3s
 
-  # 国外后备：Google DoH，仅在主链路超时/失败时启用。
-  # dial_addr 与 bootstrap 互斥，不要同时配置。
+  # 国外后备：Cloudflare DoH，仅在主链路超时/失败时启用。
   - tag: forward_honk_backup
     type: forward
     args:
@@ -422,6 +429,21 @@ plugins:
       primary: forward_honk
       secondary: forward_honk_backup
       threshold: 2500
+      always_standby: false
+      short_circuit: false
+
+  # 国内三级降级：forward_cn(6053) → forward_cn_backup(223.5.5.5) → forward_honk(6953)。
+  # 外层 fallback 包住内层 cn_dns_fallback，确保前两级都超时/失败时第三级必定执行；
+  # threshold 1600ms = 800ms（启动国内后备）+ 800ms（启动 forward_honk），
+  # 常规国内 UDP 在 50ms 内返回，仍保持单次查询。
+  # 若还想让 1.1.1.1 DoH 作为第四级兜底，可把 secondary 改为 remote_dns_fallback。
+  # unknown_seq 刻意不套用本编排，以免代理解析结果污染 learned_proxy。
+  - tag: cn_full_fallback
+    type: fallback
+    args:
+      primary: cn_dns_fallback
+      secondary: forward_honk
+      threshold: 1600
       always_standby: false
       short_circuit: false
 
@@ -463,7 +485,7 @@ plugins:
       - exec: $cache_direct
       - matches: has_resp
         exec: accept
-      - exec: $cn_dns_fallback
+      - exec: $cn_full_fallback
       - matches: has_wanted_ans
         exec: accept
       - matches: "rcode 0,3"

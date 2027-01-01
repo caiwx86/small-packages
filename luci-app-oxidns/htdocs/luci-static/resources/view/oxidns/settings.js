@@ -36,10 +36,17 @@ function checked(id) {
 	return !!(node && node.checked);
 }
 
-function row(label, input) {
-	return E('div', { 'class': 'tr' }, [
-		E('div', { 'class': 'td left', 'style': 'width: 240px' }, label),
-		E('div', { 'class': 'td left' }, input)
+function row(label, input, labelFor, description) {
+	var field = [].concat(input);
+
+	if (description)
+		field.push(E('div', { 'class': 'cbi-value-description' }, description));
+
+	return E('div', { 'class': 'cbi-value' }, [
+		labelFor
+			? E('label', { 'class': 'cbi-value-title', 'for': labelFor }, label)
+			: E('div', { 'class': 'cbi-value-title' }, label),
+		E('div', { 'class': 'cbi-value-field' }, field)
 	]);
 }
 
@@ -49,7 +56,9 @@ function textInput(id, value, password, placeholder) {
 		'class': 'cbi-input-text',
 		'type': password ? 'password' : 'text',
 		'value': value || '',
-		'placeholder': placeholder || null
+		'placeholder': placeholder || null,
+		'autocomplete': 'off',
+		'spellcheck': 'false'
 	});
 }
 
@@ -69,12 +78,13 @@ function bundleSelect(id, value) {
 	]);
 }
 
-function setStatus(message, danger) {
+function setStatus(message, kind) {
 	var node = document.getElementById('oxidns-settings-status');
 	if (!node)
 		return;
 	node.textContent = message || '';
-	node.className = danger ? 'alert-message error' : 'alert-message info';
+	node.className = message ? 'alert-message %s'.format(kind || 'info') : '';
+	node.style.display = message ? '' : 'none';
 }
 
 function setDescription(id, message) {
@@ -84,11 +94,11 @@ function setDescription(id, message) {
 }
 
 function setClearOptionVisible(id, visible) {
-	var row = document.getElementById('%s-row'.format(id));
+	var rowNode = document.getElementById('%s-row'.format(id));
 	var input = document.getElementById(id);
 
-	if (row)
-		row.style.display = visible ? 'block' : 'none';
+	if (rowNode)
+		rowNode.style.display = visible ? 'block' : 'none';
 	if (input)
 		input.checked = false;
 }
@@ -96,30 +106,60 @@ function setClearOptionVisible(id, visible) {
 function clearOption(id, label, enabled) {
 	return E('label', {
 		'id': '%s-row'.format(id),
-		'style': 'display: %s; margin-top: .35em;'.format(enabled ? 'block' : 'none')
+		'class': 'cbi-value-description',
+		'style': 'display: %s; margin-top: .35em; cursor: pointer;'.format(enabled ? 'block' : 'none')
 	}, [
 		E('input', {
 			'id': id,
 			'type': 'checkbox',
-			'style': 'margin-right: .5em;'
+			'style': 'margin-right: .5em; vertical-align: middle;'
 		}),
 		label
 	]);
 }
 
 function secretSettingInput(input, descriptionId, description, clearId, clearLabel, clearEnabled) {
-	return E('div', {}, [
+	return [
 		input,
 		E('div', {
 			'id': descriptionId,
 			'class': 'cbi-value-description'
 		}, description),
 		clearOption(clearId, clearLabel, clearEnabled)
-	]);
+	];
 }
 
 function proxyDescription() {
 	return _('Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required.');
+}
+
+function proxyConfiguredDescription() {
+	return _('A download proxy is currently configured. Enter a new value to replace it.');
+}
+
+function tokenConfiguredDescription() {
+	return _('A token is currently configured. Enter a new value to replace it.');
+}
+
+function tokenDescription() {
+	return _('Optional. The token is never shown after saving.');
+}
+
+function settingsErrorText(result) {
+	var code = result && result.code;
+	var detail = (result && (result.message || result.error)) || '';
+	var localized = {
+		invalid_core_repository: _('Core repository must use owner/repo format with supported characters only.'),
+		invalid_core_bundle: _('Core bundle must be one of full, standard, minimal.'),
+		invalid_config_path: _('Config path must be an absolute OxiDNS-related file path.'),
+		invalid_working_dir: _('Working directory must be an absolute OxiDNS-related directory path.'),
+		invalid_token: _('GitHub token must be a single-line value.'),
+		invalid_log_syslog: _('Write to system log must be 0 or 1.')
+	};
+
+	if (code && localized[code])
+		return localized[code];
+	return detail || _('Failed to save settings');
 }
 
 function saveSettings() {
@@ -136,7 +176,7 @@ function saveSettings() {
 	};
 
 	ui.showModal(_('OxiDNS'), [
-		E('p', {}, _('Saving settings...'))
+		E('p', { 'class': 'spinning' }, _('Saving settings...'))
 	]);
 
 	return L.resolveDefault(callSettingsSave(
@@ -152,16 +192,16 @@ function saveSettings() {
 	), null).then(function(result) {
 		ui.hideModal();
 		if (!result || result.ok === false) {
-			setStatus((result && (result.message || result.error)) || _('Failed to save settings'), true);
+			setStatus(settingsErrorText(result), 'danger');
 			return;
 		}
-		setStatus(_('Settings saved.'), false);
+		setStatus(_('Settings saved.'), 'success');
 		var logSyslog = document.getElementById('oxidns-setting-log-syslog');
 		if (logSyslog)
 			logSyslog.checked = result.log_syslog !== false;
 		var proxy = document.getElementById('oxidns-setting-download-proxy');
 		if (proxy)
-			proxy.value = result.download_proxy || '';
+			proxy.value = '';
 		var token = document.getElementById('oxidns-setting-github-token');
 		if (token)
 			token.value = '';
@@ -174,12 +214,12 @@ function saveSettings() {
 		setClearOptionVisible('oxidns-setting-clear-download-proxy', result.download_proxy_set);
 		setClearOptionVisible('oxidns-setting-clear-github-token', result.github_token_set);
 		setDescription('oxidns-setting-download-proxy-description',
-			proxyDescription());
+			result.download_proxy_set ? proxyConfiguredDescription() : proxyDescription());
 		setDescription('oxidns-setting-github-token-description',
-			result.github_token_set ? _('A token is currently configured. Enter a new value to replace it.') : _('Optional. The token is never shown after saving.'));
+			result.github_token_set ? tokenConfiguredDescription() : tokenDescription());
 	}).catch(function(err) {
 		ui.hideModal();
-		setStatus(err.message || String(err), true);
+		setStatus(err.message || String(err), 'danger');
 	});
 }
 
@@ -194,45 +234,57 @@ return view.extend({
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Configure OxiDNS core download sources, runtime paths, and optional download credentials.')),
 			E('div', { 'class': 'cbi-section' }, [
-				E('div', { 'class': 'table cbi-section-table' }, [
-					row(_('Core repository'), textInput('oxidns-setting-core-repository', settings.core_repository || 'svenshi/oxidns')),
-					row(_('Core bundle'), bundleSelect('oxidns-setting-core-bundle', settings.core_bundle || 'full')),
-					row(_('Config path'), textInput('oxidns-setting-config-path', settings.config_path || '/etc/oxidns/config.yaml')),
-					row(_('Working directory'), textInput('oxidns-setting-working-dir', settings.working_dir || '/var/lib/oxidns')),
-					row(_('Write to system log'), E('div', {}, [
-						E('input', {
-							'id': 'oxidns-setting-log-syslog',
-							'type': 'checkbox',
-							'checked': settings.log_syslog !== false ? 'checked' : null
-						}),
-						E('div', { 'class': 'cbi-value-description' },
-							_('When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting.'))
-					])),
-					row(_('Download proxy'), secretSettingInput(
-						textInput('oxidns-setting-download-proxy', settings.download_proxy || '', false, _('Example: http://127.0.0.1:7890')),
-						'oxidns-setting-download-proxy-description',
-						proxyDescription(),
-						'oxidns-setting-clear-download-proxy',
-						_('Clear configured download proxy'),
-						settings.download_proxy_set)),
-					row(_('GitHub token'), secretSettingInput(
-						textInput('oxidns-setting-github-token', '', true),
-						'oxidns-setting-github-token-description',
-						settings.github_token_set ? _('A token is currently configured. Enter a new value to replace it.') : _('Optional. The token is never shown after saving.'),
-						'oxidns-setting-clear-github-token',
-						_('Clear configured GitHub token'),
-						settings.github_token_set))
-				]),
-				E('div', { 'class': 'cbi-button-row' }, [
-					E('button', {
-						'class': 'btn cbi-button cbi-button-positive',
-						'click': function(ev) {
-							ev.preventDefault();
-							return saveSettings();
-						}
-					}, _('Save Settings'))
-				]),
-				E('div', { 'id': 'oxidns-settings-status', 'style': 'margin-top: 1em;' })
+				E('h3', {}, _('Settings')),
+				row(_('Core repository'),
+					textInput('oxidns-setting-core-repository', settings.core_repository || 'svenshi/oxidns'),
+					'oxidns-setting-core-repository'),
+				row(_('Core bundle'),
+					bundleSelect('oxidns-setting-core-bundle', settings.core_bundle || 'full'),
+					'oxidns-setting-core-bundle'),
+				row(_('Config path'),
+					textInput('oxidns-setting-config-path', settings.config_path || '/etc/oxidns/config.yaml'),
+					'oxidns-setting-config-path'),
+				row(_('Working directory'),
+					textInput('oxidns-setting-working-dir', settings.working_dir || '/var/lib/oxidns'),
+					'oxidns-setting-working-dir'),
+				row(_('Write to system log'),
+					E('input', {
+						'id': 'oxidns-setting-log-syslog',
+						'type': 'checkbox',
+						'checked': settings.log_syslog !== false ? 'checked' : null
+					}),
+					'oxidns-setting-log-syslog',
+					_('When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting.')),
+				row(_('Download proxy'), secretSettingInput(
+					textInput('oxidns-setting-download-proxy', '', false, _('Example: http://127.0.0.1:7890')),
+					'oxidns-setting-download-proxy-description',
+					settings.download_proxy_set ? proxyConfiguredDescription() : proxyDescription(),
+					'oxidns-setting-clear-download-proxy',
+					_('Clear configured download proxy'),
+					settings.download_proxy_set),
+					'oxidns-setting-download-proxy'),
+				row(_('GitHub token'), secretSettingInput(
+					textInput('oxidns-setting-github-token', '', true),
+					'oxidns-setting-github-token-description',
+					settings.github_token_set ? tokenConfiguredDescription() : tokenDescription(),
+					'oxidns-setting-clear-github-token',
+					_('Clear configured GitHub token'),
+					settings.github_token_set),
+					'oxidns-setting-github-token')
+			]),
+			E('div', {
+				'id': 'oxidns-settings-status',
+				'class': '',
+				'style': 'display: none; margin-bottom: 1em;'
+			}),
+			E('div', { 'class': 'cbi-page-actions' }, [
+				E('button', {
+					'class': 'btn cbi-button cbi-button-positive',
+					'click': function(ev) {
+						ev.preventDefault();
+						return saveSettings();
+					}
+				}, _('Save Settings'))
 			])
 		]);
 	},

@@ -10,6 +10,9 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=1; plural=0;\n"
 
+msgid "A download proxy is currently configured. Enter a new value to replace it."
+msgstr "当前已配置下载代理。输入新值可替换现有代理。"
+
 msgid "A token is currently configured. Enter a new value to replace it."
 msgstr "当前已配置 Token。输入新值可替换现有 Token。"
 
@@ -28,14 +31,11 @@ msgstr "二进制路径"
 msgid "Build"
 msgstr "构建信息"
 
-msgid "Cancel"
-msgstr "取消"
-
 msgid "Bundle"
 msgstr "Bundle"
 
-msgid "Clear"
-msgstr "清空"
+msgid "Cancel"
+msgstr "取消"
 
 msgid "Clear configured GitHub token"
 msgstr "清除已配置的 GitHub Token"
@@ -43,20 +43,50 @@ msgstr "清除已配置的 GitHub Token"
 msgid "Clear configured download proxy"
 msgstr "清除已配置的下载代理"
 
+msgid "Clear"
+msgstr "清空"
+
 msgid "Close"
 msgstr "关闭"
 
 msgid "Command output"
 msgstr "命令输出"
 
+msgid "Config path must be an absolute OxiDNS-related file path."
+msgstr "配置路径必须是 OxiDNS 相关的绝对文件路径。"
+
 msgid "Config path"
 msgstr "配置路径"
 
-msgid "Configuration"
-msgstr "配置"
-
 msgid "Configuration and working directory data are preserved unless selected below."
 msgstr "除非勾选下面的选项，否则配置和工作目录数据会保留。"
+
+msgid "Configuration content is required."
+msgstr "配置内容不能为空。"
+
+msgid "Configuration is invalid."
+msgstr "配置校验失败。"
+
+msgid "Configuration is valid."
+msgstr "配置校验通过。"
+
+msgid "Configuration reloaded from disk."
+msgstr "已从磁盘重新加载配置。"
+
+msgid "Configuration saved and service restarted."
+msgstr "配置已保存，服务已重启。"
+
+msgid "Configuration saved, but the OxiDNS init script was not found."
+msgstr "配置已保存，但未找到 OxiDNS 的 init 脚本。"
+
+msgid "Configuration saved, but the OxiDNS service failed to restart."
+msgstr "配置已保存，但 OxiDNS 服务重启失败。"
+
+msgid "Configuration saved."
+msgstr "配置已保存。"
+
+msgid "Configuration"
+msgstr "配置"
 
 msgid "Configure OxiDNS core download sources, runtime paths, and optional download credentials."
 msgstr "配置 OxiDNS 内核下载源、运行路径和可选下载凭据。"
@@ -67,11 +97,11 @@ msgstr "确认"
 msgid "Control the OpenWrt init service for OxiDNS."
 msgstr "控制 OxiDNS 的 OpenWrt init 服务。"
 
-msgid "Core"
-msgstr "内核"
-
 msgid "Core Status"
 msgstr "内核状态"
+
+msgid "Core bundle must be one of full, standard, minimal."
+msgstr "内核 bundle 必须是 full、standard、minimal 之一。"
 
 msgid "Core bundle"
 msgstr "内核 bundle"
@@ -82,8 +112,14 @@ msgstr "内核操作已完成。"
 msgid "Core operation failed"
 msgstr "内核操作失败"
 
+msgid "Core repository must use owner/repo format with supported characters only."
+msgstr "内核仓库必须为 owner/repo 格式，且只能包含支持的字符。"
+
 msgid "Core repository"
 msgstr "内核仓库"
+
+msgid "Core"
+msgstr "内核"
 
 msgid "Delete configuration file"
 msgstr "删除配置文件"
@@ -91,14 +127,20 @@ msgstr "删除配置文件"
 msgid "Delete working directory"
 msgstr "删除工作目录"
 
+msgid "Details"
+msgstr "详情"
+
 msgid "Disable"
 msgstr "禁用"
 
-msgid "Download proxy"
-msgstr "下载代理"
+msgid "Disabled"
+msgstr "已禁用"
 
 msgid "Download core archive"
 msgstr "下载内核压缩包"
+
+msgid "Download proxy"
+msgstr "下载代理"
 
 msgid "Download release metadata"
 msgstr "下载 release 元数据"
@@ -109,11 +151,14 @@ msgstr "编辑、校验并保存完整的 OxiDNS YAML 配置文件。"
 msgid "Enable"
 msgstr "启用"
 
-msgid "Error"
-msgstr "错误"
+msgid "Enabled"
+msgstr "已启用"
 
 msgid "Error code"
 msgstr "错误码"
+
+msgid "Error"
+msgstr "错误"
 
 msgid "Example: http://127.0.0.1:7890"
 msgstr "示例：http://127.0.0.1:7890"
@@ -124,6 +169,9 @@ msgstr "保存设置失败"
 msgid "Format: http://host:port, https://host:port, socks5://host:port, or socks5h://host:port. Use http://user:pass@host:port when authentication is required."
 msgstr "格式：http://主机:端口、https://主机:端口、socks5://主机:端口 或 socks5h://主机:端口。需要认证时使用 http://用户:密码@主机:端口。"
 
+msgid "GitHub token must be a single-line value."
+msgstr "GitHub Token 必须是单行文本。"
+
 msgid "GitHub token"
 msgstr "GitHub Token"
 
@@ -133,14 +181,14 @@ msgstr "安装内核"
 msgid "Install core files"
 msgstr "安装内核文件"
 
+msgid "Install or repair the OxiDNS core binary. Runtime upgrades are handled by OxiDNS itself."
+msgstr "安装或修复 OxiDNS 内核二进制。运行时升级由 OxiDNS 自身处理。"
+
 msgid "Install the OxiDNS core before editing the configuration."
 msgstr "请先安装 OxiDNS 内核，再编辑配置。"
 
 msgid "Install the OxiDNS core before using service controls."
 msgstr "请先安装 OxiDNS 内核，再使用服务控制。"
-
-msgid "Install or repair the OxiDNS core binary. Runtime upgrades are handled by OxiDNS itself."
-msgstr "安装或修复 OxiDNS 内核二进制。运行时升级由 OxiDNS 自身处理。"
 
 msgid "Installed"
 msgstr "已安装"
@@ -163,14 +211,17 @@ msgstr "LuCI 可以下载官方 OxiDNS release archive，也可以安装上传�
 msgid "Manage the OxiDNS runtime, service, configuration, and logs from LuCI."
 msgstr "在 LuCI 中管理 OxiDNS 运行时、服务、配置和日志。"
 
+msgid "No log entries found."
+msgstr "暂无日志条目。"
+
 msgid "No"
 msgstr "否"
 
 msgid "Not installed"
 msgstr "未安装"
 
-msgid "Operation completed."
-msgstr "操作已完成。"
+msgid "Open WebUI"
+msgstr "打开 WebUI"
 
 msgid "Operation failed"
 msgstr "操作失败"
@@ -178,14 +229,8 @@ msgstr "操作失败"
 msgid "Optional. The token is never shown after saving."
 msgstr "可选。保存后不会再显示 Token。"
 
-msgid "Open WebUI"
-msgstr "打开 WebUI"
-
 msgid "Overview"
 msgstr "概览"
-
-msgid "OxiDNS"
-msgstr "OxiDNS"
 
 msgid "OxiDNS Configuration"
 msgstr "OxiDNS 配置"
@@ -211,6 +256,9 @@ msgstr "OxiDNS 已经在运行。"
 msgid "OxiDNS is already stopped."
 msgstr "OxiDNS 已经停止。"
 
+msgid "OxiDNS"
+msgstr "OxiDNS"
+
 msgid "Path"
 msgstr "路径"
 
@@ -223,8 +271,17 @@ msgstr "准备下载"
 msgid "Reason"
 msgstr "原因"
 
+msgid "Recent logs"
+msgstr "最近日志"
+
 msgid "Refresh"
 msgstr "刷新"
+
+msgid "Reload"
+msgstr "重新加载"
+
+msgid "Reloading configuration..."
+msgstr "正在重新加载配置..."
 
 msgid "Remove Core"
 msgstr "删除内核"
@@ -247,11 +304,11 @@ msgstr "修复重装"
 msgid "Repair reinstalling OxiDNS core..."
 msgstr "正在修复重装 OxiDNS 内核..."
 
-msgid "Restart"
-msgstr "重启"
-
 msgid "Restart service"
 msgstr "重启服务"
+
+msgid "Restart"
+msgstr "重启"
 
 msgid "Resume"
 msgstr "继续"
@@ -259,14 +316,14 @@ msgstr "继续"
 msgid "Running"
 msgstr "运行中"
 
-msgid "Save"
-msgstr "保存"
-
 msgid "Save & Restart"
 msgstr "保存并重启"
 
 msgid "Save Settings"
 msgstr "保存设置"
+
+msgid "Save"
+msgstr "保存"
 
 msgid "Saving and restarting service..."
 msgstr "正在保存并重启服务..."
@@ -277,8 +334,8 @@ msgstr "正在保存配置..."
 msgid "Saving settings..."
 msgstr "正在保存设置..."
 
-msgid "Service"
-msgstr "服务"
+msgid "Select release archive"
+msgstr "选择 release 压缩包"
 
 msgid "Service action completed."
 msgstr "服务操作已完成。"
@@ -289,26 +346,26 @@ msgstr "服务操作失败"
 msgid "Service status"
 msgstr "服务状态"
 
-msgid "Settings"
-msgstr "设置"
+msgid "Service"
+msgstr "服务"
 
 msgid "Settings saved."
 msgstr "设置已保存。"
 
-msgid "Select release archive"
-msgstr "选择 release 压缩包"
+msgid "Settings"
+msgstr "设置"
 
 msgid "Stage"
 msgstr "阶段"
-
-msgid "Start"
-msgstr "启动"
 
 msgid "Start on boot"
 msgstr "开机自启"
 
 msgid "Start the OxiDNS service before opening WebUI."
 msgstr "请先启动 OxiDNS 服务再打开 WebUI。"
+
+msgid "Start"
+msgstr "启动"
 
 msgid "Stop"
 msgstr "停止"
@@ -319,26 +376,26 @@ msgstr "已停止"
 msgid "Target"
 msgstr "目标架构"
 
-msgid "Details"
-msgstr "详情"
-
-msgid "Unable to query OxiDNS status"
-msgstr "无法查询 OxiDNS 状态"
+msgid "The configuration file changed on disk since it was loaded. Reload it before saving."
+msgstr "配置文件在加载后已被修改。请先重新加载再保存。"
 
 msgid "Unable to load configuration."
 msgstr "无法加载配置。"
 
+msgid "Unable to query OxiDNS status"
+msgstr "无法查询 OxiDNS 状态"
+
 msgid "Unavailable"
 msgstr "不可用"
 
-msgid "Upload has been cancelled"
-msgstr "上传已取消"
+msgid "Unpack core archive"
+msgstr "解压内核压缩包"
 
 msgid "Upload Core"
 msgstr "上传内核"
 
-msgid "Validate"
-msgstr "校验"
+msgid "Upload has been cancelled"
+msgstr "上传已取消"
 
 msgid "Validate core archive"
 msgstr "校验内核压缩包"
@@ -346,11 +403,11 @@ msgstr "校验内核压缩包"
 msgid "Validate uploaded core"
 msgstr "校验上传的内核"
 
+msgid "Validate"
+msgstr "校验"
+
 msgid "Validating configuration..."
 msgstr "正在校验配置..."
-
-msgid "Unpack core archive"
-msgstr "解压内核压缩包"
 
 msgid "Verify checksum"
 msgstr "校验 checksum"
@@ -364,8 +421,8 @@ msgstr "版本"
 msgid "View recent OxiDNS entries from OpenWrt logread."
 msgstr "查看 OpenWrt logread 中最近的 OxiDNS 条目。"
 
-msgid "WebUI"
-msgstr "WebUI"
+msgid "Waiting for command output..."
+msgstr "正在等待命令输出..."
 
 msgid "WebUI files are not installed."
 msgstr "WebUI 文件尚未安装。"
@@ -373,17 +430,23 @@ msgstr "WebUI 文件尚未安装。"
 msgid "WebUI listens on loopback only. Configure the HTTP listen address to a LAN-reachable address, or use an SSH tunnel."
 msgstr "WebUI 仅监听 loopback。请把 HTTP 监听地址配置为局域网可访问地址，或使用 SSH 隧道。"
 
-msgid "Waiting for command output..."
-msgstr "正在等待命令输出..."
+msgid "WebUI"
+msgstr "WebUI"
+
+msgid "When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting."
+msgstr "关闭后，LuCI 日志页不再显示新的运行日志；修改后需重启 OxiDNS 服务。"
+
+msgid "Working directory must be an absolute OxiDNS-related directory path."
+msgstr "工作目录必须是 OxiDNS 相关的绝对目录路径。"
 
 msgid "Working directory"
 msgstr "工作目录"
 
+msgid "Write to system log must be 0 or 1."
+msgstr "写入系统日志 的值只能为 0 或 1。"
+
 msgid "Write to system log"
 msgstr "写入系统日志"
-
-msgid "When disabled, the LuCI log page no longer shows new runtime logs. Restart OxiDNS after changing this setting."
-msgstr "关闭后，LuCI 日志页不再显示新的运行日志；修改后需重启 OxiDNS 服务。"
 
 msgid "YAML"
 msgstr "YAML"

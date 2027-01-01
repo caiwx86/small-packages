@@ -681,7 +681,7 @@ emit_settings_read() {
 	printf ',"log_syslog":'
 	json_bool "$LOG_SYSLOG"
 	printf ','
-	json_field_string download_proxy "$DOWNLOAD_PROXY"
+	json_field_string download_proxy ''
 	printf ','
 	json_field_string github_token ''
 	printf ',"download_proxy_set":'
@@ -734,6 +734,13 @@ emit_settings_save() {
 		esac
 	fi
 
+	NEW_TOKEN="$(input_value github_token "$INPUT")"
+	CLEAR_TOKEN="$(input_bool clear_github_token "$INPUT")"
+	if [ "$CLEAR_TOKEN" != "1" ] && [ -n "$NEW_TOKEN" ] && ! safe_single_line_value "$NEW_TOKEN"; then
+		json_error "invalid_token" "github_token must be a single-line value"
+		return 1
+	fi
+
 	case "$REPOSITORY_VALUE" in
 		*/*) ;;
 		*)
@@ -783,15 +790,9 @@ emit_settings_save() {
 		uci -q delete oxidns.main.download_proxy >/dev/null 2>&1 || true
 	fi
 
-	NEW_TOKEN="$(input_value github_token "$INPUT")"
-	CLEAR_TOKEN="$(input_bool clear_github_token "$INPUT")"
 	if [ "$CLEAR_TOKEN" = "1" ]; then
 		uci -q delete oxidns.main.github_token >/dev/null 2>&1 || true
 	elif [ -n "$NEW_TOKEN" ]; then
-		if ! safe_single_line_value "$NEW_TOKEN"; then
-			json_error "invalid_token" "github_token must be a single-line value"
-			return 1
-		fi
 		uci -q set oxidns.main.github_token="$NEW_TOKEN"
 	fi
 
@@ -985,7 +986,11 @@ emit_config_save() {
 		SERVICE_OUT="$(mktemp "$TMP_ROOT/oxidns-service.XXXXXX")"
 		if [ ! -x "$INIT" ]; then
 			rm -f "$SERVICE_OUT"
-			json_error "service_unavailable" "configuration saved, but init script was not found"
+			printf '{"ok":false,"code":"service_unavailable","message":'
+			json_string "configuration saved, but init script was not found"
+			printf ',"mtime":'
+			json_string "$(stat_mtime "$CONFIG_PATH")"
+			printf '}\n'
 			return 1
 		fi
 		if run_init_action "$INIT" restart >"$SERVICE_OUT" 2>&1; then
@@ -994,7 +999,13 @@ emit_config_save() {
 		else
 			MSG="$(read_error_detail_file "$SERVICE_OUT" 2>/dev/null || true)"
 			rm -f "$SERVICE_OUT"
-			json_error "service_restart_failed" "configuration saved, but service restart failed: ${MSG:-service restart failed}"
+			printf '{"ok":false,"code":"service_restart_failed","message":'
+			json_string "configuration saved, but service restart failed"
+			printf ',"detail":'
+			json_string "${MSG:-service restart failed}"
+			printf ',"mtime":'
+			json_string "$(stat_mtime "$CONFIG_PATH")"
+			printf '}\n'
 			return 1
 		fi
 		rm -f "$SERVICE_OUT"
@@ -1029,18 +1040,15 @@ emit_log_lines_json() {
 read_logread_logs() {
 	LIMIT="$1"
 	OUT_FILE="$2"
-	SCAN_LIMIT="$((LIMIT * 4))"
 	: > "$OUT_FILE"
 	if ! command -v logread >/dev/null 2>&1; then
 		return 1
 	fi
-	if [ "$SCAN_LIMIT" -lt 100 ]; then
-		SCAN_LIMIT=100
-	elif [ "$SCAN_LIMIT" -gt 2000 ]; then
-		SCAN_LIMIT=2000
-	fi
 
-	logread -l "$SCAN_LIMIT" -e oxidns 2>/dev/null | awk '
+	# logread '-l N' truncates the whole ring buffer before '-e' filters it, so busy
+	# daemons on the same box can push every OxiDNS line out of the scan window.
+	# Filter first, then keep only the newest LIMIT entries.
+	logread -e oxidns 2>/dev/null | awk '
 		BEGIN {
 			esc = sprintf("%c", 27);
 			csi = esc "\\[[0-9;?]*[ -/]*[@-~]";

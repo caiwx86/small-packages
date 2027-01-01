@@ -52,12 +52,54 @@ function textareaValue() {
 	return textarea ? textarea.value : '';
 }
 
-function setStatus(message, danger) {
+function setTextareaValue(content) {
+	var textarea = document.getElementById('oxidns-config-content');
+	if (!textarea)
+		return;
+	textarea.value = content || '';
+	textarea.defaultValue = content || '';
+}
+
+function setStatus(message, kind) {
 	var node = document.getElementById('oxidns-config-status');
 	if (!node)
 		return;
 	node.textContent = message || '';
-	node.className = danger ? 'alert-message error' : 'alert-message info';
+	node.className = message ? 'alert-message %s'.format(kind || 'info') : '';
+	node.style.display = message ? '' : 'none';
+}
+
+function configErrorText(result) {
+	var code = result && result.code;
+	var detail = (result && (result.message || result.error)) || '';
+	var text;
+
+	switch (code) {
+	case 'config_conflict':
+		text = _('The configuration file changed on disk since it was loaded. Reload it before saving.');
+		break;
+	case 'missing_content':
+		text = _('Configuration content is required.');
+		break;
+	case 'config_invalid':
+		text = _('Configuration is invalid.');
+		if (detail)
+			text += '\n' + detail;
+		break;
+	case 'service_restart_failed':
+		text = _('Configuration saved, but the OxiDNS service failed to restart.');
+		if (result.detail)
+			text += '\n' + result.detail;
+		break;
+	case 'service_unavailable':
+		text = _('Configuration saved, but the OxiDNS init script was not found.');
+		break;
+	default:
+		text = detail || _('Operation failed');
+		break;
+	}
+
+	return text;
 }
 
 function configTextarea(content) {
@@ -65,7 +107,7 @@ function configTextarea(content) {
 	var textarea = E('textarea', {
 		'id': 'oxidns-config-content',
 		'class': 'cbi-input-textarea',
-		'style': 'width: 100%; min-height: 420px; font-family: monospace;',
+		'style': 'width: 100%; min-height: 460px;',
 		'spellcheck': 'false'
 	});
 
@@ -76,28 +118,52 @@ function configTextarea(content) {
 
 function runConfigCall(label, call, args, onSuccess) {
 	ui.showModal(_('OxiDNS'), [
-		E('p', {}, label)
+		E('p', { 'class': 'spinning' }, label)
 	]);
 
 	return L.resolveDefault(call.apply(null, args || []), null).then(function(result) {
 		ui.hideModal();
+		if (result && result.mtime)
+			configState.mtime = result.mtime;
 		if (!result || result.ok === false) {
-			setStatus((result && (result.message || result.error)) || _('Operation failed'), true);
+			setStatus(configErrorText(result), 'danger');
 			return;
 		}
 		if (onSuccess)
 			onSuccess(result);
-		setStatus(result.message || _('Operation completed.'), false);
 	}).catch(function(err) {
 		ui.hideModal();
-		setStatus(err.message || String(err), true);
+		setStatus(err.message || String(err), 'danger');
 	});
 }
 
 function validateYaml() {
 	return runConfigCall(_('Validating configuration...'), callConfigValidate, [
 		textareaValue()
+	], function() {
+		setStatus(_('Configuration is valid.'), 'success');
+	});
+}
+
+function reloadYaml() {
+	ui.showModal(_('OxiDNS'), [
+		E('p', { 'class': 'spinning' }, _('Reloading configuration...'))
 	]);
+
+	return L.resolveDefault(callConfigRead(), null).then(function(result) {
+		ui.hideModal();
+		if (!result || result.ok === false) {
+			setStatus((result && (result.message || result.error)) || _('Unable to load configuration.'), 'danger');
+			return;
+		}
+		configState.mtime = result.mtime;
+		configState.path = result.path;
+		setTextareaValue(result.content || '');
+		setStatus(_('Configuration reloaded from disk.'), 'success');
+	}).catch(function(err) {
+		ui.hideModal();
+		setStatus(err.message || String(err), 'danger');
+	});
 }
 
 function saveYaml(restart) {
@@ -106,7 +172,9 @@ function saveYaml(restart) {
 		configState.mtime,
 		restart
 	], function(result) {
-		configState.mtime = result.mtime;
+		setStatus(result.restart === 'requested'
+			? _('Configuration saved and service restarted.')
+			: _('Configuration saved.'), 'success');
 	});
 }
 
@@ -150,7 +218,7 @@ return view.extend({
 				E('div', { 'class': 'cbi-map-descr' },
 					_('Edit, validate, and save the full OxiDNS YAML configuration file.')),
 				E('div', { 'class': 'cbi-section' }, [
-					E('div', { 'class': 'alert-message warning', 'style': 'margin: 1em 0;' },
+					E('div', { 'class': 'alert-message warning' },
 						_('Install the OxiDNS core before editing the configuration.')),
 					E('a', {
 						'class': 'btn cbi-button cbi-button-action',
@@ -166,44 +234,49 @@ return view.extend({
 				_('Edit, validate, and save the full OxiDNS YAML configuration file.')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('YAML')),
-				E('div', { 'class': 'table cbi-section-table' }, [
-					E('div', { 'class': 'tr' }, [
-						E('div', { 'class': 'td left', 'style': 'width: 240px' }, _('Path')),
-						E('div', { 'class': 'td left' }, valueOrDash(configState.path))
+				E('div', { 'class': 'cbi-value' }, [
+					E('div', { 'class': 'cbi-value-title' }, _('Path')),
+					E('div', { 'class': 'cbi-value-field' }, [
+						E('div', {}, valueOrDash(configState.path))
 					])
 				]),
-				readFailed ? E('div', {
-					'class': 'alert-message warning',
-					'style': 'margin: 1em 0;'
-				}, configMessage) : '',
+				readFailed ? E('div', { 'class': 'alert-message warning' }, configMessage) : '',
 				configTextarea(configContent),
 				E('div', {
-					'class': 'cbi-button-row',
-					'style': 'display: flex; flex-wrap: wrap; gap: .5em; margin-top: 1em;'
-				}, [
-					E('button', {
-						'class': 'btn cbi-button cbi-button-action',
-						'click': function(ev) {
-							ev.preventDefault();
-							return validateYaml();
-						}
-					}, _('Validate')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-positive',
-						'click': function(ev) {
-							ev.preventDefault();
-							return saveYaml(false);
-						}
-					}, _('Save')),
-					E('button', {
-						'class': 'btn cbi-button cbi-button-action',
-						'click': function(ev) {
-							ev.preventDefault();
-							return saveYaml(true);
-						}
-					}, _('Save & Restart'))
-				]),
-				E('div', { 'id': 'oxidns-config-status', 'style': 'margin-top: 1em;' })
+					'id': 'oxidns-config-status',
+					'class': '',
+					'style': 'display: none; margin-top: 1em; white-space: pre-wrap;'
+				})
+			]),
+			E('div', { 'class': 'cbi-page-actions' }, [
+				E('button', {
+					'class': 'btn cbi-button cbi-button-neutral',
+					'click': function(ev) {
+						ev.preventDefault();
+						return reloadYaml();
+					}
+				}, _('Reload')),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'click': function(ev) {
+						ev.preventDefault();
+						return validateYaml();
+					}
+				}, _('Validate')),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-positive',
+					'click': function(ev) {
+						ev.preventDefault();
+						return saveYaml(false);
+					}
+				}, _('Save')),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'click': function(ev) {
+						ev.preventDefault();
+						return saveYaml(true);
+					}
+				}, _('Save & Restart'))
 			])
 		]);
 	},

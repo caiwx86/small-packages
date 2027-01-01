@@ -45,7 +45,7 @@ function coreInstalled(status) {
 
 function statusBadge(text, good) {
 	return E('span', {
-		'class': good ? 'label label-success' : 'label label-warning'
+		'class': good ? 'label success' : 'label warning'
 	}, text);
 }
 
@@ -55,6 +55,10 @@ function backendStatusBadge(status) {
 
 function serviceStatusBadge(status) {
 	return serviceRunning(status) ? statusBadge(_('Running'), true) : statusBadge(_('Stopped'), false);
+}
+
+function enabledBadge(status) {
+	return serviceEnabled(status) ? statusBadge(_('Enabled'), true) : statusBadge(_('Disabled'), false);
 }
 
 function localServiceHost(host) {
@@ -125,23 +129,25 @@ function webuiButton(status) {
 
 function webuiEntry(status) {
 	var hint = webuiHint(status);
+	var children = [webuiButton(status)];
 
-	return E('div', {
-		'style': 'display: flex; flex-wrap: wrap; gap: .75em; align-items: center;'
-	}, [
-		webuiButton(status),
-		hint ? E('span', { 'class': 'cbi-value-description' }, hint) : ''
-	]);
+	// LuCI DOM.append stringifies non-node array items, so never push null.
+	if (hint)
+		children.push(E('div', { 'class': 'cbi-value-description' }, hint));
+
+	return E('div', { 'class': 'oxidns-webui-entry' }, children);
 }
 
 function renderRow(label, value, id) {
-	var attrs = { 'class': 'td left' };
-	if (id)
-		attrs.id = id;
-
-	return E('div', { 'class': 'tr' }, [
-		E('div', { 'class': 'td left', 'style': 'width: 240px' }, label),
-		E('div', attrs, valueOrDash(value))
+	// The theme centers an unclassed div inside .cbi-value-field vertically
+	// against the control height; bare text/badges would top-align and
+	// misalign with the label. The refresh id lives on that wrapper so poll
+	// updates keep the centering.
+	return E('div', { 'class': 'cbi-value' }, [
+		E('div', { 'class': 'cbi-value-title' }, label),
+		E('div', { 'class': 'cbi-value-field' }, [
+			E('div', { 'id': id || null }, valueOrDash(value))
+		])
 	]);
 }
 
@@ -171,10 +177,27 @@ function setNodeContent(node, value) {
 	while (node.firstChild)
 		node.removeChild(node.firstChild);
 
-	if (value && value.nodeType)
+	// Arrays (e.g. webuiEntry) must be appended item by item; passing them to
+	// textContent would stringify every node into "[object HTMLDivElement]".
+	if (Array.isArray(value)) {
+		for (var i = 0; i < value.length; i++) {
+			var item = value[i];
+			if (item === null || item === undefined || item === '')
+				continue;
+			node.appendChild(item.nodeType ? item : document.createTextNode(String(item)));
+		}
+		return;
+	}
+
+	if (value && value.nodeType) {
 		node.appendChild(value);
-	else
-		node.textContent = valueOrDash(value);
+		return;
+	}
+
+	if (value === null || value === undefined || value === '')
+		value = '-';
+
+	node.textContent = String(value);
 }
 
 function blockedActionMessage(action, status) {
@@ -200,7 +223,7 @@ function refreshStatus() {
 			'oxidns-core': coreSummary(statusState),
 			'oxidns-build': buildSummary(statusState),
 			'oxidns-service-running': serviceStatusBadge(statusState),
-			'oxidns-service-enabled': boolText(statusState.service_status && statusState.service_status.enabled),
+			'oxidns-service-enabled': enabledBadge(statusState),
 			'oxidns-webui': webuiEntry(statusState),
 			'oxidns-config-path': statusState.config_path,
 			'oxidns-working-dir': statusState.working_dir
@@ -228,7 +251,7 @@ function handleServiceAction(action) {
 	}
 
 	ui.showModal(_('OxiDNS'), [
-		E('p', {}, _('Applying service action...'))
+		E('p', { 'class': 'spinning' }, _('Applying service action...'))
 	]);
 
 	return L.resolveDefault(call(), null).then(function(result) {
@@ -343,7 +366,7 @@ return view.extend({
 			renderRow(_('Core'), coreSummary(status), 'oxidns-core'),
 			renderRow(_('Build'), buildSummary(status), 'oxidns-build'),
 			renderRow(_('Service status'), serviceStatusBadge(status), 'oxidns-service-running'),
-			renderRow(_('Start on boot'), boolText(status.service_status && status.service_status.enabled), 'oxidns-service-enabled'),
+			renderRow(_('Start on boot'), enabledBadge(status), 'oxidns-service-enabled'),
 			renderRow(_('WebUI'), webuiEntry(status), 'oxidns-webui'),
 			renderRow(_('Config path'), status.config_path || '/etc/oxidns/config.yaml', 'oxidns-config-path'),
 			renderRow(_('Working directory'), status.working_dir || '/var/lib/oxidns', 'oxidns-working-dir')
@@ -359,18 +382,15 @@ return view.extend({
 			E('h2', {}, _('OxiDNS')),
 			E('div', { 'class': 'cbi-map-descr' },
 				_('Manage the OxiDNS runtime, service, configuration, and logs from LuCI.')),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Overview')),
-				E('div', { 'class': 'table cbi-section-table' }, rows)
-			]),
+			E('div', { 'class': 'cbi-section' },
+				[E('h3', {}, _('Overview'))].concat(rows)),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Service')),
 				E('div', { 'class': 'cbi-section-descr' },
 					_('Control the OpenWrt init service for OxiDNS.')),
 				E('div', {
 					'id': 'oxidns-service-actions',
-					'class': 'cbi-button-row',
-					'style': 'display: flex; flex-wrap: wrap; gap: .5em;'
+					'class': 'button-row'
 				}, serviceActionButtons(statusState))
 			])
 		]);
