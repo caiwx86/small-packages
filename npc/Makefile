@@ -3,7 +3,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=npc
-PKG_VERSION:=0.35.8
+PKG_VERSION:=0.35.9
 PKG_RELEASE:=1
 PKG_LICENSE:=Apache-2.0
 PKG_MAINTAINER:=Duan <duan@d-jy.net>
@@ -57,18 +57,18 @@ PKG_SOURCE_URL:=$(NPS_URL)/releases/download/v$(PKG_VERSION)/
 
 # === NPC_HASH_TABLE_START ===
 NPC_HASHES:= \
-  amd64=a6d908f1d8e609ffd8650620032dcd78d75bb43c35ed7dc7768d638ad22368b4 \
-  386=9521eea0fbc5e00cd3240b1bb9f2413a7f580a2ef9c5f65baa7dfd697d7593a1 \
-  arm64=b2d4ac70055947d8096e21e9595a84e6b928d0f05078376154c6162f4951f356 \
-  arm_v7=773a1479fd5a4df1e64467881b6cddc33acd106dbed3e1ad7897154c32fb7811 \
-  arm_v6=6e0eca037f884c137e3d9580fd9e086e8af8089db98bd86f5febd7cf4edfcae0 \
-  arm_v5=535f97e45b3e1bf8cea71d4fdcabcfb013d0be2917e95f429691b5c5e2ea8a2e \
-  mips_softfloat=a9d2c355a74a14d61ecade8aee12e2cca13549d895064372f1b57c65d7f435fa \
-  mipsle_softfloat=c6960b49e3fac7f9f7d1d969082826522f4f0595cc100b5ef03f9c70013511a0 \
-  mips64=489099cc42af5669ad9ca8d424b83de546a3e275272778ca90eb15bf492143e5 \
-  mips64le=44cbdf78bcc8291ecc4e842933dcd931a23f1ac71069b3e9710de50b6f81fb2f \
-  loong64=aa7ee0d856758feec5f3f41f8f366d34dd1e35fbdc51cbe98ae2084868b0f0e2 \
-  riscv64=fcb8faeb6f1421c109a53b45d494835448cb4c82c2049fdcd594c2edd2510d6c
+  amd64=52284a76cee02e5effd36b7bbe5961fd01c2c16989c0b9c048bc6cc1199fd506 \
+  386=cc012af92cb99bf1f68f3d6ea63a0347ff8f811b056f74f092f11b2d00b0cdc1 \
+  arm64=417a22113e3bb99e15eae6cbcf3db0bd55f329a331f8c36da1e602007a6deeff \
+  arm_v7=d9512a8633c95cafd3f7da3ad606a1317642298ec41cb60d4cbd2399d871a691 \
+  arm_v6=f0cbfb3bfbc327c1c9273ddfb1abdcabfbc57c09267154d8fff74545e55ccb5d \
+  arm_v5=c06a788d18b4451e187a015bd8b5d8d3cf74626fff3ccbc7d58827cdc7142550 \
+  mips_softfloat=4507a8958dd98adc7e386415cd16f659bae74f66c237702ae00efc837f69a9ab \
+  mipsle_softfloat=25cef98663905a96da3e2422a9208a006db52301bf8cc7ee98c788ee55f78f93 \
+  mips64=09d1b0a1000d42d946a5baf517ca5c9408200c20b2f72996725a9a274222d2e9 \
+  mips64le=4daa104cab6f6dcb301a9bc3c1e3512b013a85cd7bbc6b4e06e9ea00d679ce01 \
+  loong64=53f33c389d972d625388e8b99f17c35b298e6d2774d0f0bee36ecefaabf50448 \
+  riscv64=432738472dc08d038b0dcbe9389ee02a2569f0cb383eb10c8d0846f52c36e0f0
 # === NPC_HASH_TABLE_END ===
 
 PKG_HASH:=$(strip $(foreach pair,$(NPC_HASHES), $(if $(findstring $(NPC_ARCH),$(pair)),$(word 2, $(subst =, ,$(pair))))))
